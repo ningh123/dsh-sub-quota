@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The declared engines floor (>= 22.19.0) plus the active LTS.
+        node: [22.19.0, 24]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - name: Assert the packaged files cover every runtime entry point
+        # npm pack --dry-run always exits 0, so the file list has to be
+        # asserted explicitly: a "files" whitelist that misses a module ships
+        # a package that installs clean and crashes on load, with every check
+        # above still green.
+        run: |
+          npm pack --dry-run --json | node -e '
+            const expected = [
+              "index.js", "lib", "client.js", "cordis.patch.yml", "locale", "icon.svg",
+              "README.md", "README.zh-CN.md", "CHANGELOG.md", "CHANGELOG.zh-CN.md", "LICENSE"
+            ];
+            const packed = JSON.parse(require("fs").readFileSync(0, "utf8"))[0].files.map((f) => f.path);
+            const missing = expected.filter((e) => !packed.some((p) => p === e || p.startsWith(e + "/")));
+            if (missing.length) { console.error("pack missing:", missing.join(", ")); process.exit(1); }
+          '

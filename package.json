@@ -1,0 +1,70 @@
+{
+  "name": "dsh-sub-quota",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "description": "Shows coding-plan usage and prepaid balances below the message box in chats and new chats, for providers you already set up in DSH — no extra keys needed.",
+  "license": "MIT",
+  "author": {
+    "name": "Ning",
+    "email": "ningh@ohmrabbit.com"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ningh123/dsh-sub-quota.git"
+  },
+  "homepage": "https://github.com/ningh123/dsh-sub-quota#readme",
+  "bugs": {
+    "url": "https://github.com/ningh123/dsh-sub-quota/issues"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "quota",
+    "subscription",
+    "coding-plan",
+    "usage",
+    "balance"
+  ],
+  "engines": {
+    "node": ">=22.19.0",
+    "dsh": "^0.3.0-rc.4"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "README.zh-CN.md",
+    "CHANGELOG.md",
+    "CHANGELOG.zh-CN.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "check": "node --check index.js && node --check client.js && node --check lib/manager.js && node --check lib/providers.js && node --check lib/http.js && node --check lib/policy.js",
+    "prepublishOnly": "npm run check && npm test"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  }
+}
