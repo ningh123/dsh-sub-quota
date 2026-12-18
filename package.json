@@ -1,6 +1,6 @@
 {
   "name": "dsh-sub-quota",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": false,
   "type": "module",
   "description": "Shows coding-plan usage and prepaid balances below the message box in chats and new chats, for providers you already set up in DSH — no extra keys needed.",

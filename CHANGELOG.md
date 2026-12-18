@@ -4,7 +4,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 This project follows [Semantic Versioning 2.0.0](https://semver.org/).
 
-## Unreleased
+## 0.1.1 - 2026-12-18
 
 ### Added
 
@@ -12,6 +12,7 @@ This project follows [Semantic Versioning 2.0.0](https://semver.org/).
 
 ### Changed
 
+- **Matching the dock's own look**: the reading uses the same tertiary text, hover, icon size and one-pixel glyphs as the Token usage and turn pills beside it, and its mark is a square usage card instead of a short wide one. The panel heading follows DSH's stat dialogs — glyph and title at the left, the last update time and an icon-only refresh button at the right, then a hairline rule — and drops the close button (Esc or clicking outside still closes). The provider in use wears DSH's inverted "current" tag, plan and level tags are outlined capsules, and a stale reading shows a bare amber `~` in the dock and a warning capsule in the panel.
 - **Reset times**: a calendar date and clock time ("Dec 20, 01:38") instead of a weekday for resets within the week; resets later today still show the clock time alone.
 
 ## 0.1.0 - 2026-12-18

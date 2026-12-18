@@ -36,7 +36,6 @@ window.__ModuleLoader__.load({
       'panel.active': 'Active',
       'panel.refresh': 'Refresh',
       'panel.refreshing': 'Refreshing…',
-      'panel.close': 'Close quota panel',
       'panel.updated': 'Updated {time}',
       'panel.checking': 'Checking usage…',
       'panel.noSnapshot': 'No usage data yet',
@@ -93,7 +92,6 @@ window.__ModuleLoader__.load({
       'panel.active': '当前使用',
       'panel.refresh': '刷新',
       'panel.refreshing': '刷新中…',
-      'panel.close': '关闭额度面板',
       'panel.updated': '更新于 {time}',
       'panel.checking': '正在查询用量…',
       'panel.noSnapshot': '暂无用量数据',
@@ -422,32 +420,36 @@ window.__ModuleLoader__.load({
       return message;
     }
 
+    // Glyphs share the dock's icon grammar: a 16-unit box, a one-pixel stroke
+    // that does not scale with the rendered size, and artwork spanning about
+    // 1.5–14.5 so the mark sits the same size as the neighbouring readings.
+    const GLYPH = {
+      viewBox: '0 0 16 16', width: 14, height: 14, fill: 'none', stroke: 'currentColor', strokeWidth: 1,
+      strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, focusable: false,
+    };
+    const ink = { vectorEffect: 'non-scaling-stroke' };
+
+    /** A usage card: a rounded square framing three bars. */
     function QuotaCardIcon(props) {
       return h(
         'svg',
-        {
-          viewBox: '0 0 20 20', width: props?.size ?? 14, height: props?.size ?? 14,
-          fill: 'none', stroke: 'currentColor', strokeWidth: 1.6,
-          strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, focusable: false,
-          className: props?.className,
-        },
-        h('rect', { x: 2.8, y: 4.4, width: 14.4, height: 11.2, rx: 3.1 }),
-        h('path', { d: 'M6.8 12V10.2' }),
-        h('path', { d: 'M10 12V7.6' }),
-        h('path', { d: 'M13.2 12V9' }),
+        { ...GLYPH, className: props?.className },
+        h('rect', { x: 1.5, y: 1.5, width: 13, height: 13, rx: 3.75, ...ink }),
+        h('path', { d: 'M5.3 11V8.3', ...ink }),
+        h('path', { d: 'M8 11V5.3', ...ink }),
+        h('path', { d: 'M10.7 11V6.8', ...ink }),
       );
     }
 
     function RefreshIcon(props) {
       return h(
         'svg',
-        {
-          viewBox: '0 0 20 20', width: 13, height: 13, fill: 'none', stroke: 'currentColor',
-          strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, focusable: false,
-          className: props?.className,
-        },
-        h('path', { d: 'M16 10a6 6 0 1 1-1.8-4.3' }),
-        h('path', { d: 'M16 4v3.8h-3.8' }),
+        { ...GLYPH, className: props?.className },
+        h('path', {
+          d: 'M14.5 8C14.5 9.2855 14.1188 10.5422 13.4045 11.611C12.6903 12.6799 11.6752 13.5129 10.4875 14.0049C9.29982 14.4968 7.99295 14.6255 6.73212 14.3747C5.4713 14.124 4.31314 13.505 3.4041 12.596C2.49514 11.687 1.87614 10.5288 1.62537 9.26798C1.37459 8.00716 1.50331 6.70028 1.99525 5.51261C2.48719 4.32494 3.32025 3.30981 4.3891 2.59557C5.45795 1.88134 6.71458 1.50008 8.0001 1.5C9.9001 1.5 11.7001 2.3 13.0001 3.6L14.5001 5.1',
+          ...ink,
+        }),
+        h('path', { d: 'M14.5 1.5V5.1H10.9', ...ink }),
       );
     }
 
@@ -464,52 +466,69 @@ window.__ModuleLoader__.load({
       );
     }
 
+    // The reading borrows the dock's own pill skin (ui-chat StatsPills): the
+    // same box, a tertiary reading that darkens one step on hover or while
+    // open, and an icon that rides the text colour. Only the status dots
+    // carry colour of their own. The panel borrows the stat-dialog skin:
+    // a 16px-padded menu surface whose heading is the glyph and name at the
+    // primary weight, a value or actions at the right, then a hairline rule.
     const CSS = `
 .dsq-root { display:inline-flex; min-width:0; max-width:100%; font-size:calc(var(--dsh-content-font-size-secondary, 13px) - 1px); line-height:calc(20px + var(--dsh-content-font-delta-secondary, 0px)); }
-.dsq-trigger { display:inline-flex; align-items:center; gap:6px; min-width:0; max-width:min(620px, 60vw); padding:1px 8px; border:0; border-radius:6px; background:transparent; color:var(--dsw-alias-label-secondary); font:inherit; font-variant-numeric:tabular-nums; line-height:inherit; white-space:nowrap; cursor:pointer; }
-.dsq-trigger:hover, .dsq-trigger[aria-expanded="true"] { background:var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2)); }
-.dsq-trigger:focus-visible, .dsq-refresh:focus-visible, .dsq-close:focus-visible, .dsq-segBtn:focus-visible, .dsq-windowTop:focus-visible { outline:1.5px solid var(--dsw-alias-brand-primary); outline-offset:2px; }
-.dsq-mark { color:var(--dsw-alias-brand-primary); flex:none; }
+.dsq-trigger { display:inline-flex; align-items:center; gap:6px; min-width:0; max-width:min(620px, 60vw); padding:1px 8px; border:0; border-radius:var(--dsw-radius-sm, 8px); background:transparent; color:var(--dsw-alias-label-tertiary); font:inherit; font-variant-numeric:tabular-nums; line-height:inherit; white-space:nowrap; cursor:pointer; }
+.dsq-trigger[aria-expanded="true"] { background:var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2)); color:var(--dsw-alias-label-secondary); }
+@media (hover: hover) { .dsq-trigger:hover { background:var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2)); color:var(--dsw-alias-label-secondary); } }
+.dsq-trigger:focus-visible, .dsq-iconButton:focus-visible, .dsq-segBtn:focus-visible, .dsq-windowTop:focus-visible { outline:var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset:2px; }
+.dsq-segBtn:focus-visible { outline-offset:-2px; }
+.dsq-mark { display:inline-flex; flex:none; }
+.dsq-mark svg { display:block; }
 .dsq-chevron { flex:none; opacity:.78; }
 .dsq-readings { display:inline-flex; align-items:center; min-width:0; overflow:hidden; gap:10px; }
 .dsq-providerReading { display:inline-flex; align-items:center; gap:6px; min-width:0; overflow:hidden; }
 .dsq-providerReading + .dsq-providerReading { padding-left:10px; border-left:1px solid var(--dsw-alias-border-l1); }
-.dsq-providerName { color:var(--dsw-alias-label-primary); font-weight:500; overflow:hidden; text-overflow:ellipsis; }
+.dsq-providerName { font-weight:500; overflow:hidden; text-overflow:ellipsis; }
 .dsq-values { display:inline-flex; align-items:center; gap:5px; flex:none; }
-.dsq-val { color:var(--dsw-alias-label-primary); font-variant-numeric:tabular-nums; white-space:nowrap; }
+.dsq-val { font-variant-numeric:tabular-nums; white-space:nowrap; }
 .dsq-dot { display:inline-block; width:6px; height:6px; flex:none; border-radius:999px; }
 .dsq-bg-ok { background-color:var(--dsw-alias-state-success-primary); }
 .dsq-bg-warn { background-color:var(--dsw-alias-state-warn-primary); }
 .dsq-bg-error { background-color:var(--dsw-alias-state-error-primary); }
-.dsq-more { flex:none; padding-left:8px; border-left:1px solid var(--dsw-alias-border-l1); color:var(--dsw-alias-label-secondary); font-weight:500; }
+.dsq-more { flex:none; padding-left:8px; border-left:1px solid var(--dsw-alias-border-l1); font-weight:500; }
 .dsq-muted { color:var(--dsw-alias-label-secondary); }
-.dsq-dotsep { color:var(--dsw-alias-border-l2); }
-.dsq-panel { box-sizing:border-box; position:fixed; z-index:1100; padding:16px; border:0; border-radius:14px; background:var(--dsw-specific-menu, var(--dsw-alias-bg-layer-1)); color:var(--dsw-alias-label-secondary); backdrop-filter:var(--dsw-menu-backdrop-filter); box-shadow:var(--dsw-elevation-prominent, 0 12px 32px color-mix(in srgb, var(--dsw-alias-label-primary) 18%, transparent)); font-size:12px; line-height:18px; font-variant-numeric:tabular-nums; cursor:default; overflow-x:hidden; overflow-y:auto; overscroll-behavior:contain; }
+/* Inside the tertiary reading a secondary would be the darker text, so its muted parts share the reading's own step, as the host pills do. */
+.dsq-trigger .dsq-muted { color:inherit; }
+.dsq-panel { box-sizing:border-box; position:fixed; z-index:1100; padding:16px; border:0; border-radius:var(--dsw-radius-lg, 16px); background:var(--dsw-specific-menu, var(--dsw-alias-bg-layer-1)); color:var(--dsw-alias-label-secondary); backdrop-filter:var(--dsw-menu-backdrop-filter); --dsw-elevation-stroke-color:var(--dsw-alias-border-l1); box-shadow:var(--dsw-elevation-prominent, 0 12px 32px color-mix(in srgb, var(--dsw-alias-label-primary) 18%, transparent)); font-size:12px; line-height:18px; font-variant-numeric:tabular-nums; cursor:default; overflow-x:hidden; overflow-y:auto; overscroll-behavior:contain; --dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2); --dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2); }
 .dsq-panel:focus { outline:none; }
-.dsq-header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
-.dsq-title { display:inline-flex; align-items:center; gap:7px; margin:0; color:var(--dsw-alias-label-primary); font-size:13px; font-weight:500; line-height:20px; }
-.dsq-close { display:inline-flex; align-items:center; justify-content:center; width:26px; height:26px; padding:0; border:0; border-radius:7px; background:transparent; color:var(--dsw-alias-label-secondary); font:inherit; font-size:19px; line-height:1; cursor:pointer; }
-.dsq-close:hover { background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-primary); }
-.dsq-toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:8px; }
-.dsq-updated { color:var(--dsw-alias-label-secondary); }
-.dsq-refresh { display:inline-flex; align-items:center; gap:6px; flex:none; padding:4px 10px; border:1px solid var(--dsw-alias-border-l2); border-radius:7px; background:transparent; color:var(--dsw-alias-label-primary); font:inherit; font-size:12px; line-height:18px; cursor:pointer; }
-.dsq-refresh:hover:not(:disabled) { background:var(--dsw-alias-bg-layer-2); }
-.dsq-refresh:disabled { opacity:.6; cursor:default; }
-.dsq-settings { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:10px; }
+/* Heading row: the glyph and name at the primary weight on the left; the last update and a refresh action on the right. The action group overhangs the 18px line by 5px top and bottom so its 28px button, the host's icon-button size, leaves the heading one line tall. */
+.dsq-title { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:8px; color:var(--dsw-alias-label-primary); font-weight:500; }
+.dsq-titleLabel { display:inline-flex; align-items:center; gap:6px; min-width:0; white-space:nowrap; }
+.dsq-titleText { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.dsq-titleActions { display:inline-flex; align-items:center; gap:4px; flex:none; margin:-5px -8px -5px 0; }
+.dsq-updated { color:var(--dsw-alias-label-tertiary); font-weight:400; white-space:nowrap; }
+.dsq-iconButton { display:inline-flex; align-items:center; justify-content:center; flex:none; width:28px; height:28px; padding:0; border:0; border-radius:var(--dsw-radius-sm, 8px); background:transparent; color:var(--dsw-alias-label-tertiary); cursor:pointer; }
+.dsq-iconButton svg { display:block; }
+@media (hover: hover) { .dsq-iconButton:hover:not([aria-disabled="true"]) { background:var(--dsw-alias-interactive-bg-hover); color:var(--dsw-alias-label-secondary); } }
+.dsq-iconButton:active:not([aria-disabled="true"]) { background:var(--dsw-alias-interactive-bg-active); }
+/* aria-disabled rather than disabled: a button that loses enablement while focused is blurred, and keyboard focus would never come back. */
+.dsq-iconButton[aria-disabled="true"] { opacity:.5; cursor:default; }
+.dsq-titleRule { margin-bottom:10px; border-top:0.5px solid var(--dsw-alias-border-l2); }
+.dsq-settings { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 .dsq-settingsLabel { color:var(--dsw-alias-label-secondary); }
-.dsq-segmented { display:inline-flex; align-items:center; gap:2px; padding:2px; border:1px solid var(--dsw-alias-border-l1); border-radius:8px; background:var(--dsw-alias-bg-layer-2); }
-.dsq-segBtn { padding:2px 10px; border:0; border-radius:6px; background:transparent; color:var(--dsw-alias-label-secondary); font:inherit; font-size:12px; line-height:18px; cursor:pointer; }
-.dsq-segBtn:hover { color:var(--dsw-alias-label-primary); }
-.dsq-segBtn[aria-pressed="true"] { background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); font-weight:500; box-shadow:inset 0 0 0 1px var(--dsw-alias-border-l2); }
+.dsq-segmented { display:inline-flex; align-items:center; gap:2px; padding:2px; border:0; border-radius:var(--dsw-radius-md, 12px); background:var(--dsw-alias-interactive-bg-hover); }
+.dsq-segBtn { padding:2px 10px; border:0; border-radius:var(--dsw-radius-sm, 8px); background:transparent; color:var(--dsw-alias-label-secondary); font:inherit; font-size:12px; line-height:18px; cursor:pointer; }
+@media (hover: hover) { .dsq-segBtn:hover { color:var(--dsw-alias-label-primary); } }
+.dsq-segBtn[aria-pressed="true"] { background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); font-weight:500; box-shadow:var(--dsw-elevation-soft, inset 0 0 0 1px var(--dsw-alias-border-l2)); }
 .dsq-notice { margin-top:8px; color:var(--dsw-alias-label-secondary); }
-.dsq-rule { margin:12px 0; border-top:1px solid var(--dsw-alias-border-l1); }
+.dsq-rule { margin:12px 0; border-top:0.5px solid var(--dsw-alias-border-l2); }
 .dsq-provider { display:flex; flex-direction:column; gap:9px; }
-.dsq-provider + .dsq-provider { margin-top:14px; padding-top:14px; border-top:1px solid var(--dsw-alias-border-l1); }
+.dsq-provider + .dsq-provider { margin-top:14px; padding-top:14px; border-top:0.5px solid var(--dsw-alias-border-l2); }
 .dsq-providerHead { display:flex; align-items:center; flex-wrap:wrap; gap:6px 7px; }
-.dsq-providerHead .dsq-providerName { font-size:13px; line-height:20px; overflow:visible; }
-.dsq-tag { padding:0 6px; border:1px solid var(--dsw-alias-border-l1); border-radius:5px; color:var(--dsw-alias-label-secondary); font-size:11px; line-height:17px; white-space:nowrap; }
-.dsq-tagActive { border-color:color-mix(in srgb, var(--dsw-alias-brand-primary) 35%, var(--dsw-alias-border-l1)); background:color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent); color:var(--dsw-alias-label-primary); font-weight:500; }
-.dsq-stale { padding:0 5px; border-radius:5px; background:var(--dsw-alias-state-warn-tertiary); color:var(--dsw-alias-label-primary); font-size:11px; line-height:17px; font-weight:500; }
+.dsq-providerHead .dsq-providerName { color:var(--dsw-alias-label-primary); font-size:13px; line-height:20px; overflow:visible; }
+.dsq-tag { display:inline-flex; align-items:center; padding:1px 8px; border:0.5px solid var(--dsw-alias-border-l4); border-radius:999px; corner-shape:round; color:var(--dsw-alias-label-tertiary); font-size:11px; line-height:17px; font-weight:500; white-space:nowrap; }
+/* The one provider in use takes the inverted fill DSH reserves for a current selection; plan and level stay outlined. */
+.dsq-tagActive { border:0; background:var(--dsw-alias-label-primary); color:var(--dsw-alias-bg-layer-3); }
+/* In the reading the stale mark is a bare amber tilde at the text's own size, so no glyph stands darker than the neighbouring pills; the panel's heading carries the filled capsule. */
+.dsq-stale { color:var(--dsw-alias-state-warn-primary); font-weight:500; }
+.dsq-staleTag { padding:1px 6px; border-radius:999px; corner-shape:round; background:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 12%, transparent); color:var(--dsw-alias-state-warn-primary); font-size:11px; line-height:17px; font-weight:500; }
 .dsq-balance { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px; }
 .dsq-amount { color:var(--dsw-alias-label-primary); font-size:14px; font-weight:500; line-height:20px; }
 .dsq-granted { color:var(--dsw-alias-label-secondary); }
@@ -525,7 +544,7 @@ window.__ModuleLoader__.load({
 /* Projection: the fill continues past the solid part as a faint segment, the part that gets consumed before the reset at the current pace. */
 .dsq-fillLead { border-radius:999px 0 0 999px; }
 .dsq-fillFaint { position:absolute; top:0; border-radius:0 999px 999px 0; opacity:.42; transition:opacity 160ms ease, width 220ms ease, left 220ms ease; }
-.dsq-windowTop:hover .dsq-fillFaint { opacity:.6; }
+@media (hover: hover) { .dsq-windowTop:hover .dsq-fillFaint { opacity:.6; } }
 .dsq-windowUsed { flex:none; min-width:62px; text-align:right; color:var(--dsw-alias-label-primary); font-weight:500; white-space:nowrap; }
 .dsq-reset { padding-left:34px; color:var(--dsw-alias-label-secondary); }
 .dsq-tools { padding-left:34px; display:flex; flex-wrap:wrap; gap:4px 10px; color:var(--dsw-alias-label-secondary); }
@@ -721,7 +740,7 @@ window.__ModuleLoader__.load({
           provider.planLabel ? h('span', { className: 'dsq-tag' }, planLabelText(t, provider.planLabel)) : null,
           level ? h('span', { className: 'dsq-tag' }, level) : null,
           provider.stale && snapshot
-            ? h('span', { className: 'dsq-stale', title: t('panel.stale'), 'aria-label': t('panel.stale') }, '~')
+            ? h('span', { className: 'dsq-staleTag', title: t('panel.stale'), 'aria-label': t('panel.stale') }, '~')
             : null,
         ),
         !snapshot && provider.loading
@@ -990,13 +1009,18 @@ window.__ModuleLoader__.load({
           latestSnapshotAt = provider.snapshot.fetchedAt;
         }
       }
-      const updatedText = latestSnapshotAt > 0
-        ? t('panel.updated', { time: formatUpdatedTime(latestSnapshotAt, locale) })
-        : providers.some((provider) => provider.loading)
-          ? t('panel.checking')
-          : errorText
-            ? t('panel.unavailable')
-            : t('panel.noSnapshot');
+      // The heading's status reads the refresh in progress before the age of
+      // the numbers; the action beside it spins for the same interval.
+      const refreshLabel = busy ? t('panel.refreshing') : t('panel.refresh');
+      const updatedText = busy
+        ? t('panel.refreshing')
+        : latestSnapshotAt > 0
+          ? t('panel.updated', { time: formatUpdatedTime(latestSnapshotAt, locale) })
+          : providers.some((provider) => provider.loading)
+            ? t('panel.checking')
+            : errorText
+              ? t('panel.unavailable')
+              : t('panel.noSnapshot');
       const fullTextParts = [];
       if (providers.length === 0) fullTextParts.push(errorText ?? t('error.unknown'));
       for (const provider of orderedProviders) {
@@ -1068,7 +1092,7 @@ window.__ModuleLoader__.load({
         h(
           'button',
           {
-            type: 'button', ref: triggerRef, className: 'dsq-trigger', title: fullTextParts.join('\n'),
+            type: 'button', ref: triggerRef, className: 'dsq-trigger', title: open ? undefined : fullTextParts.join('\n'),
             'aria-label': ariaLabel, 'aria-haspopup': 'dialog', 'aria-expanded': open,
             'aria-controls': open ? panelId : undefined,
             onClick: toggle,
@@ -1115,21 +1139,23 @@ window.__ModuleLoader__.load({
               },
               h(
                 'div',
-                { className: 'dsq-header' },
-                h('div', { className: 'dsq-title' }, h(QuotaCardIcon, { className: 'dsq-mark' }), t('panel.title')),
-                h('button', { type: 'button', className: 'dsq-close', 'aria-label': t('panel.close'), onClick: () => { setOpen(false); triggerRef.current?.focus(); } }, '×'),
-              ),
-              h(
-                'div',
-                { className: 'dsq-toolbar' },
-                h('span', { className: 'dsq-updated', role: 'status' }, updatedText),
+                { className: 'dsq-title' },
+                h('span', { className: 'dsq-titleLabel' }, h(QuotaCardIcon, { className: 'dsq-mark' }), h('span', { className: 'dsq-titleText' }, t('panel.title'))),
                 h(
-                  'button',
-                  { type: 'button', className: 'dsq-refresh', disabled: busy, onClick: () => { void manualRefresh(); } },
-                  h(RefreshIcon, { className: busy ? 'dsq-spin' : undefined }),
-                  busy ? t('panel.refreshing') : t('panel.refresh'),
+                  'span',
+                  { className: 'dsq-titleActions' },
+                  h('span', { className: 'dsq-updated', role: 'status' }, updatedText),
+                  h(
+                    'button',
+                    {
+                      type: 'button', className: 'dsq-iconButton', 'aria-disabled': busy, title: refreshLabel, 'aria-label': refreshLabel,
+                      onClick: () => { void manualRefresh(); },
+                    },
+                    h(RefreshIcon, { className: busy ? 'dsq-spin' : undefined }),
+                  ),
                 ),
               ),
+              h('div', { className: 'dsq-titleRule', 'aria-hidden': true }),
               h(
                 'div',
                 { className: 'dsq-settings' },
