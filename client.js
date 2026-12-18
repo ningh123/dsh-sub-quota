@@ -22,6 +22,10 @@ window.__ModuleLoader__.load({
     const REFRESH_URL = '/dsh-sub-quota/refresh';
     const USAGE_ALERT_PERCENT = 80;
     const RESET_ALERT_MS = 30 * 60_000;
+    const PACE_MIN_ELAPSED_PERCENT = 3;
+    const PACE_MIN_ELAPSED_PERCENT_LONG = 1;
+    const PACE_LONG_WINDOW_MS = 24 * 3_600_000;
+    const PACE_MIN_ELAPSED_MS = 20 * 60_000;
     const POLL_MS = 10_000;
     const BUSY_POLL_MS = 1_000;
     const PREF_KEY = 'dsh-sub-quota.preferences.v1';
@@ -41,6 +45,10 @@ window.__ModuleLoader__.load({
       'panel.retry': 'can retry in {time}',
       'panel.percentUsed': '{percent}% used',
       'panel.percentRemaining': '{percent}% left',
+      'hover.usage': 'Usage',
+      'hover.pace': 'Pace',
+      'hover.left': 'about {percent} left by reset',
+      'hover.runsOut': 'runs out in about {time}',
       'panel.granted': '+ {amount} granted',
       'panel.credits': '{amount} credits',
       'panel.booster': '{label} {remaining}/{toppedUp}',
@@ -94,6 +102,10 @@ window.__ModuleLoader__.load({
       'panel.retry': '{time}后可重试',
       'panel.percentUsed': '已用 {percent}%',
       'panel.percentRemaining': '剩余 {percent}%',
+      'hover.usage': '用量',
+      'hover.pace': '节奏',
+      'hover.left': '预计剩余 {percent}',
+      'hover.runsOut': '约 {time}后用完',
       'panel.granted': '+ {amount} 赠送',
       'panel.credits': '{amount} 余额',
       'panel.booster': '{label} {remaining}/{toppedUp}',
@@ -156,6 +168,62 @@ window.__ModuleLoader__.load({
     function displayPercent(usedPercent, metric) {
       const used = clampPercent(usedPercent);
       return metric === 'remaining' ? clampPercent(100 - used) : used;
+    }
+
+    /**
+     * How far the current cycle is through its window, as a percentage of the
+     * window's length: 0 when the window has just opened, 100 at the reset.
+     * Needs both the reset time and the window length. A reset that has
+     * already passed (a snapshot awaiting its next refresh) or a start in the
+     * future (clock skew) clamps to the end or the start.
+     */
+    function elapsedPercent(resetAt, durationMs, now) {
+      if (typeof resetAt !== 'number' || !Number.isFinite(resetAt)) return undefined;
+      if (typeof durationMs !== 'number' || !Number.isFinite(durationMs) || durationMs <= 0) return undefined;
+      return clampPercent((1 - (resetAt - now) / durationMs) * 100);
+    }
+
+    /**
+     * Pace geometry for a window: `elapsed` is how far the cycle is through
+     * its time (the on-pace position of the fill edge) and `projected` is
+     * where the fill edge of used percent will land at the reset if usage
+     * keeps its current rate, clamped to the window. When that overruns the
+     * window, `exhaustsInMs` is how long the rest of the quota lasts at that
+     * rate (a minute at least, since the numbers are that old). Undefined
+     * without a live reset and a window length, or until a small share of the
+     * window has passed (3%, or 1% for windows longer than a day) and at
+     * least 20 minutes, so a few early requests or one long turn do not read
+     * as a trend.
+     */
+    function paceProjection(usedPercent, resetAt, durationMs, now) {
+      if (typeof resetAt !== 'number' || !(resetAt > now)) return undefined;
+      const elapsed = elapsedPercent(resetAt, durationMs, now);
+      if (elapsed === undefined) return undefined;
+      const elapsedMs = Math.max(0, durationMs - (resetAt - now));
+      const minElapsedPercent = durationMs > PACE_LONG_WINDOW_MS ? PACE_MIN_ELAPSED_PERCENT_LONG : PACE_MIN_ELAPSED_PERCENT;
+      if (elapsed < minElapsedPercent || elapsedMs < PACE_MIN_ELAPSED_MS) return undefined;
+      const projected = (usedPercent / elapsed) * 100;
+      return {
+        elapsed,
+        projected: clampPercent(projected),
+        exhaustsInMs: projected > 100 && usedPercent > 0 && usedPercent < 100
+          ? Math.max(60_000, ((100 - usedPercent) / usedPercent) * elapsedMs)
+          : undefined,
+      };
+    }
+
+    /**
+     * How the fill splits under the active preference, given a projection of
+     * `projected` percent used by the reset: `faint` is the width consumed
+     * on the way at the current pace and `solid` is the fill in front of it,
+     * used so far in the Used view or what is left at the reset in the
+     * Remaining view.
+     */
+    function fillSegments(used, projected, metric) {
+      return {
+        solid: metric === 'remaining' ? clampPercent(100 - projected) : used,
+        faint: Math.max(0, projected - used),
+      };
     }
 
     const UNIT_FORMATTERS = new Map();
@@ -302,13 +370,18 @@ window.__ModuleLoader__.load({
       return `${balance.symbol}${cents(balance.total - balance.granted)}+${balance.symbol}${cents(balance.granted)}`;
     }
 
-    function formatUpdatedTime(timestamp, locale) {
+    /**
+     * A clock time for a moment later today, otherwise a calendar date and
+     * clock time. The calendar date rather than the weekday: "Sunday 01:38"
+     * makes the reader work out which Sunday, and the countdown beside it
+     * already carries the relative sense.
+     */
+    function formatStamp(timestamp, nowMs, locale) {
       const tag = uiLocale(locale);
       const date = new Date(timestamp);
-      const now = new Date();
-      const sameDay = date.toDateString() === now.toDateString();
+      const now = new Date(nowMs);
       try {
-        if (sameDay) {
+        if (date.toDateString() === now.toDateString()) {
           return new Intl.DateTimeFormat(tag, { hour: '2-digit', minute: '2-digit', hour12: false }).format(date);
         }
         return new Intl.DateTimeFormat(tag, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(date);
@@ -317,23 +390,12 @@ window.__ModuleLoader__.load({
       }
     }
 
+    function formatUpdatedTime(timestamp, locale) {
+      return formatStamp(timestamp, Date.now(), locale);
+    }
+
     function formatResetTime(resetAt, nowMs, locale) {
-      const tag = uiLocale(locale);
-      const reset = new Date(resetAt);
-      const now = new Date(nowMs);
-      try {
-        if (reset.toDateString() === now.toDateString()) {
-          return new Intl.DateTimeFormat(tag, { hour: '2-digit', minute: '2-digit', hour12: false }).format(reset);
-        }
-        const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-        const daysAhead = Math.round((startOfDay(reset) - startOfDay(now)) / 86_400_000);
-        if (daysAhead <= 6) {
-          return new Intl.DateTimeFormat(tag, { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }).format(reset);
-        }
-        return new Intl.DateTimeFormat(tag, { month: 'short', day: 'numeric' }).format(reset);
-      } catch {
-        return reset.toLocaleString(tag);
-      }
+      return formatStamp(resetAt, nowMs, locale);
     }
 
     function humanError(error, t) {
@@ -406,7 +468,7 @@ window.__ModuleLoader__.load({
 .dsq-root { display:inline-flex; min-width:0; max-width:100%; font-size:calc(var(--dsh-content-font-size-secondary, 13px) - 1px); line-height:calc(20px + var(--dsh-content-font-delta-secondary, 0px)); }
 .dsq-trigger { display:inline-flex; align-items:center; gap:6px; min-width:0; max-width:min(620px, 60vw); padding:1px 8px; border:0; border-radius:6px; background:transparent; color:var(--dsw-alias-label-secondary); font:inherit; font-variant-numeric:tabular-nums; line-height:inherit; white-space:nowrap; cursor:pointer; }
 .dsq-trigger:hover, .dsq-trigger[aria-expanded="true"] { background:var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2)); }
-.dsq-trigger:focus-visible, .dsq-refresh:focus-visible, .dsq-close:focus-visible, .dsq-segBtn:focus-visible { outline:1.5px solid var(--dsw-alias-brand-primary); outline-offset:2px; }
+.dsq-trigger:focus-visible, .dsq-refresh:focus-visible, .dsq-close:focus-visible, .dsq-segBtn:focus-visible, .dsq-windowTop:focus-visible { outline:1.5px solid var(--dsw-alias-brand-primary); outline-offset:2px; }
 .dsq-mark { color:var(--dsw-alias-brand-primary); flex:none; }
 .dsq-chevron { flex:none; opacity:.78; }
 .dsq-readings { display:inline-flex; align-items:center; min-width:0; overflow:hidden; gap:10px; }
@@ -451,31 +513,53 @@ window.__ModuleLoader__.load({
 .dsq-balance { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px; }
 .dsq-amount { color:var(--dsw-alias-label-primary); font-size:14px; font-weight:500; line-height:20px; }
 .dsq-granted { color:var(--dsw-alias-label-secondary); }
-.dsq-window { display:flex; flex-direction:column; gap:4px; }
-.dsq-windowTop { display:flex; align-items:center; gap:10px; }
+/* Window row: label | meter | percentage, then one muted caption with the reset. The row takes focus when it has a pace to reveal. */
+.dsq-window { position:relative; display:flex; flex-direction:column; gap:4px; }
+.dsq-windowTop { display:flex; align-items:center; gap:10px; border-radius:6px; }
 .dsq-windowLabel { flex:none; min-width:24px; color:var(--dsw-alias-label-primary); font-weight:500; }
-.dsq-meter { flex:1; min-width:48px; height:5px; overflow:hidden; border-radius:999px; background:var(--dsw-alias-bg-layer-2); }
-.dsq-meterFill { height:100%; border-radius:inherit; transition:width 220ms ease; }
+.dsq-meter { position:relative; flex:1; min-width:48px; height:6px; overflow:hidden; border-radius:999px; background:var(--dsw-alias-bg-layer-2); }
+.dsq-meterFill { height:100%; border-radius:inherit; transition:width 220ms ease, left 220ms ease; }
 .dsq-fill-ok { background-color:var(--dsw-alias-state-success-primary); }
 .dsq-fill-warn { background-color:var(--dsw-alias-state-warn-primary); }
 .dsq-fill-error { background-color:var(--dsw-alias-state-error-primary); }
-.dsq-left { flex:none; min-width:62px; text-align:right; color:var(--dsw-alias-label-primary); font-weight:500; }
+/* Projection: the fill continues past the solid part as a faint segment, the part that gets consumed before the reset at the current pace. */
+.dsq-fillLead { border-radius:999px 0 0 999px; }
+.dsq-fillFaint { position:absolute; top:0; border-radius:0 999px 999px 0; opacity:.42; transition:opacity 160ms ease, width 220ms ease, left 220ms ease; }
+.dsq-windowTop:hover .dsq-fillFaint { opacity:.6; }
+.dsq-windowUsed { flex:none; min-width:62px; text-align:right; color:var(--dsw-alias-label-primary); font-weight:500; white-space:nowrap; }
 .dsq-reset { padding-left:34px; color:var(--dsw-alias-label-secondary); }
 .dsq-tools { padding-left:34px; display:flex; flex-wrap:wrap; gap:4px 10px; color:var(--dsw-alias-label-secondary); }
 .dsq-tool { white-space:nowrap; }
+/* Pace card, shown while the row is hovered or focused. It sits above the row unless the panel's top edge is too close: the panel scrolls and would clip it there. */
+.dsq-hover { position:absolute; z-index:3; left:34px; min-width:184px; padding:6px 9px; border:1px solid var(--dsw-alias-border-l1); border-radius:8px; background:var(--dsw-specific-menu, var(--dsw-alias-bg-layer-1)); box-shadow:0 6px 18px color-mix(in srgb, var(--dsw-alias-label-primary) 16%, transparent); font-size:11px; line-height:16px; white-space:nowrap; pointer-events:none; animation:dsq-fade 120ms ease; }
+.dsq-hover-above { bottom:calc(100% + 4px); }
+.dsq-hover-below { top:calc(100% + 4px); }
+.dsq-hoverRow { display:flex; align-items:baseline; justify-content:space-between; gap:16px; }
+.dsq-hoverRow + .dsq-hoverRow { margin-top:1px; }
+.dsq-hoverKey { color:var(--dsw-alias-label-secondary); }
+.dsq-hoverVal { color:var(--dsw-alias-label-primary); font-weight:500; font-variant-numeric:tabular-nums; }
+@keyframes dsq-fade { from { opacity:0; } to { opacity:1; } }
 .dsq-statusLine { display:flex; align-items:center; gap:6px; color:var(--dsw-alias-label-secondary); }
 .dsq-inlineError { padding-left:8px; border-left:2px solid var(--dsw-alias-state-error-primary); color:var(--dsw-alias-label-primary); overflow-wrap:anywhere; }
 .dsq-hint { color:var(--dsw-alias-label-secondary); }
 .dsq-spin { animation:dsq-rotate .9s linear infinite; }
 @keyframes dsq-rotate { to { transform:rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .dsq-spin { animation:none; } .dsq-meterFill, .dsq-chevron { transition:none !important; } }
+@media (prefers-reduced-motion: reduce) { .dsq-spin, .dsq-hover { animation:none; } .dsq-meterFill, .dsq-chevron { transition:none !important; } }
 `;
 
     // ---------------------------------------------------------------------
     // Components
     // ---------------------------------------------------------------------
 
-    function WindowRow({ window: item, metric, now, locale, t }) {
+    // Room the pace card needs above a row: its height plus the gap.
+    const HOVER_CARD_SPACE = 64;
+
+    function WindowRow({ window: item, metric, now, measuredAt, locale, t }) {
+      const [hovered, setHovered] = useState(false);
+      const [focused, setFocused] = useState(false);
+      const [cardBelow, setCardBelow] = useState(false);
+      const topRef = useRef(null);
+      const label = item.resource === 'mcp' ? item.label.toUpperCase() : item.label;
       const used = clampPercent(item.usedPercent);
       const tone = usageTone(used);
       const shown = displayPercent(used, metric);
@@ -485,19 +569,89 @@ window.__ModuleLoader__.load({
       const resetText = hasReset
         ? `${formatResetTime(item.resetAt, now, locale)}${countdown ? ` (${countdown})` : ''}`
         : undefined;
+      // The fill carries the projection on its own: the faint stretch at its
+      // end is what gets consumed before the reset at the current pace, and
+      // the solid part in front of it is used so far in the Used view or what
+      // is left at the reset in the Remaining view. No marker is needed for
+      // either edge. The pace is measured as of the snapshot rather than the
+      // clock: the numbers were taken then, and an aging snapshot must not
+      // read as a slowing pace.
+      const pace = hasReset ? paceProjection(used, item.resetAt, item.durationMs, measuredAt) : undefined;
+      const segments = pace === undefined ? undefined : fillSegments(used, pace.projected, metric);
+      const fillWidth = segments
+        ? (segments.solid > 0 ? Math.max(2, segments.solid) : 0)
+        : shown === 0 ? 0 : Math.max(2, shown);
+      // The figures live in a two-row card shown on hover or focus rather
+      // than on the panel itself: usage, and what the pace means for the
+      // reset — what it leaves by then, or when the quota runs out if that
+      // comes first.
+      const runsOut = pace?.exhaustsInMs === undefined ? undefined : formatCountdown(pace.exhaustsInMs, locale);
+      const paceText = pace === undefined
+        ? undefined
+        : runsOut
+          ? t('hover.runsOut', { time: runsOut })
+          : t('hover.left', { percent: `${Math.round(100 - pace.projected)}%` });
+      const hoverRows = [
+        [t('hover.usage'), ariaUnit],
+        paceText === undefined ? null : [t('hover.pace'), paceText],
+      ].filter(Boolean);
+      const revealCard = () => {
+        const row = topRef.current;
+        const panel = row?.closest?.('.dsq-panel');
+        // The panel scrolls, so a row near its top edge has no room above.
+        const roomAbove = row && panel ? row.getBoundingClientRect().top - panel.getBoundingClientRect().top : Infinity;
+        setCardBelow(roomAbove < HOVER_CARD_SPACE);
+      };
+      // Only a row with a pace to reveal joins the Tab order.
+      const hasCard = hoverRows.length > 1;
       return h(
         'div',
         { className: 'dsq-window' },
+        (hovered || focused) && hasCard
+          ? h(
+              'div',
+              { className: `dsq-hover ${cardBelow ? 'dsq-hover-below' : 'dsq-hover-above'}`, 'aria-hidden': true },
+              hoverRows.map(([key, value]) => h(
+                'div',
+                { className: 'dsq-hoverRow', key },
+                h('span', { className: 'dsq-hoverKey' }, key),
+                h('span', { className: 'dsq-hoverVal' }, value),
+              )),
+            )
+          : null,
         h(
           'div',
-          { className: 'dsq-windowTop' },
-          h('span', { className: 'dsq-windowLabel' }, item.resource === 'mcp' ? item.label.toUpperCase() : item.label),
+          {
+            className: 'dsq-windowTop', ref: topRef,
+            role: hasCard ? 'group' : undefined, 'aria-label': hasCard ? label : undefined,
+            tabIndex: hasCard ? 0 : undefined,
+            onMouseEnter: () => { revealCard(); setHovered(true); },
+            onMouseLeave: () => setHovered(false),
+            onFocus: () => { revealCard(); setFocused(true); },
+            onBlur: () => setFocused(false),
+          },
+          h('span', { className: 'dsq-windowLabel' }, label),
           h(
             'div',
-            { className: 'dsq-meter', role: 'meter', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': shown, 'aria-label': ariaUnit },
-            h('div', { className: `dsq-meterFill dsq-fill-${tone}`, style: { width: `${shown === 0 ? 0 : Math.max(2, shown)}%` } }),
+            {
+              className: 'dsq-meter', role: 'meter', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': shown,
+              'aria-label': ariaUnit,
+              'aria-valuetext': paceText ? `${ariaUnit} · ${paceText}` : undefined,
+            },
+            fillWidth > 0
+              ? h('div', {
+                  className: `dsq-meterFill dsq-fill-${tone}${segments && segments.faint > 0 ? ' dsq-fillLead' : ''}`,
+                  style: { width: `${fillWidth}%` },
+                })
+              : null,
+            segments && segments.faint > 0
+              ? h('div', {
+                  className: `dsq-meterFill dsq-fill-${tone} dsq-fillFaint`,
+                  style: { left: `${fillWidth}%`, width: `${segments.faint}%` },
+                })
+              : null,
           ),
-          h('span', { className: 'dsq-left' }, metric === 'remaining'
+          h('span', { className: 'dsq-windowUsed' }, metric === 'remaining'
             ? t('panel.percentRemaining', { percent: shown })
             : t('panel.percentUsed', { percent: shown })),
         ),
@@ -549,6 +703,8 @@ window.__ModuleLoader__.load({
     function ProviderSection({ provider, active, metric, now, locale, t }) {
       const snapshot = provider.snapshot;
       const items = Array.isArray(snapshot?.items) ? snapshot.items : [];
+      // The window numbers date from the snapshot, so the pace is measured then too.
+      const measuredAt = typeof snapshot?.fetchedAt === 'number' && Number.isFinite(snapshot.fetchedAt) ? snapshot.fetchedAt : now;
       const windows = items.filter((item) => item?.type === 'window');
       const balances = items.filter((item) => item?.type === 'balance');
       const level = displayPlanLevel(snapshot?.planLevel);
@@ -587,7 +743,7 @@ window.__ModuleLoader__.load({
               React.Fragment,
               null,
               windows.length ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 9 } }, windows.map((item, index) => h(WindowRow, {
-                key: `${item.resource}:${item.label}:${index}`, window: item, metric, now, locale, t,
+                key: `${item.resource}:${item.label}:${index}`, window: item, metric, now, measuredAt, locale, t,
               }))) : null,
               h(BalanceLine, { items: balances, t }),
             )
@@ -1035,6 +1191,11 @@ window.__ModuleLoader__.load({
         formatUpdatedTime,
         formatResetTime,
         displayPercent,
+        elapsedPercent,
+        paceProjection,
+        fillSegments,
+        WindowRow,
+        ProviderSection,
         readPreferences,
         updatePreferences,
         getPreferences: () => ({ ...currentPreferences }),

@@ -9,14 +9,14 @@ import { describe, it } from 'node:test';
  * factory is called once with minimal React stubs; only pure functions are
  * exercised afterwards.
  */
-function loadClient(storage = new Map()) {
+function loadClient(storage = new Map(), options = {}) {
   const source = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8');
   let registration;
   const localStorage = {
     getItem: (key) => (storage.has(key) ? storage.get(key) : null),
     setItem: (key, value) => { storage.set(key, String(value)); },
   };
-  const ReactStub = {
+  const ReactStub = options.react ?? {
     createElement: () => undefined,
     Fragment: {},
     useCallback: (fn) => fn,
@@ -76,6 +76,94 @@ describe('percentage display preference', () => {
   });
 });
 
+describe('window elapsed time and pace', () => {
+  it('measures how far the cycle is through its window and clamps both ends', () => {
+    const { helpers } = loadClient();
+    const hour = 3_600_000;
+    const now = 1_700_000_000_000;
+    assert.equal(helpers.elapsedPercent(now + 2 * hour, 5 * hour, now), 60);
+    assert.equal(helpers.elapsedPercent(now + 5 * hour, 5 * hour, now), 0, 'a window that just opened');
+    assert.equal(helpers.elapsedPercent(now, 5 * hour, now), 100, 'a window about to reset');
+    assert.equal(helpers.elapsedPercent(now - hour, 5 * hour, now), 100, 'a reset that passed before the snapshot refreshed');
+    assert.equal(helpers.elapsedPercent(now + 6 * hour, 5 * hour, now), 0, 'a start in the future (clock skew)');
+    assert.equal(helpers.elapsedPercent(now + 3.5 * 86_400_000, 7 * 86_400_000, now), 50, 'a weekly window halfway through');
+  });
+
+  it('has no elapsed time without a reset time or a window length', () => {
+    const { helpers } = loadClient();
+    const now = 1_700_000_000_000;
+    const hour = 3_600_000;
+    assert.equal(helpers.elapsedPercent(now + 2 * hour, undefined, now), undefined, 'Z.AI MCP pools carry no duration');
+    assert.equal(helpers.elapsedPercent(undefined, 5 * hour, now), undefined, 'a provider without a reset time');
+    assert.equal(helpers.elapsedPercent(now + 2 * hour, 0, now), undefined);
+    assert.equal(helpers.elapsedPercent(now + 2 * hour, -hour, now), undefined);
+    assert.equal(helpers.elapsedPercent(now + 2 * hour, Number.NaN, now), undefined);
+    assert.equal(helpers.elapsedPercent('soon', 5 * hour, now), undefined);
+  });
+
+  it('projects the fill edge to the reset at the current pace', () => {
+    const { helpers } = loadClient();
+    const hour = 3_600_000;
+    const now = 1_700_000_000_000;
+    // A 5h window with `elapsed` percent of its time gone.
+    const resetIn = (elapsed) => 5 * hour * (1 - elapsed / 100);
+    // The helper builds its objects inside the vm realm, so compare fields rather than prototypes.
+    const pace = (...args) => JSON.parse(JSON.stringify(helpers.paceProjection(...args) ?? null));
+    assert.deepEqual(pace(30, now + resetIn(60), 5 * hour, now), { elapsed: 60, projected: 50 }, '30% used at 60% of the time: half the window will be left over at the reset');
+    assert.deepEqual(pace(60, now + resetIn(60), 5 * hour, now), { elapsed: 60, projected: 100 }, 'on pace: the whole window is used up exactly at the reset');
+    const overrun = pace(80, now + resetIn(60), 5 * hour, now);
+    assert.deepEqual({ elapsed: overrun.elapsed, projected: overrun.projected }, { elapsed: 60, projected: 100 }, '80% used at 60%: the projection overruns the window and pins to its end');
+    assert.equal(overrun.exhaustsInMs, 45 * 60_000, 'at 80% an hour the last 20% lasts 45 minutes of the 3 hours left');
+    assert.deepEqual(pace(0, now + resetIn(60), 5 * hour, now), { elapsed: 60, projected: 0 }, 'nothing used, nothing projected');
+    assert.deepEqual(pace(100, now + resetIn(60), 5 * hour, now), { elapsed: 60, projected: 100 }, 'an exhausted window has no time left to report');
+  });
+
+  it('times the overrun only when the pace does not reach the reset', () => {
+    const { helpers } = loadClient();
+    const hour = 3_600_000;
+    const minute = 60_000;
+    const now = 1_700_000_000_000;
+    const near = (actual, expected, message) => assert.ok(Math.abs(actual - expected) < 1e-3, message ?? `${actual} ≈ ${expected}`);
+    const week = 7 * 24 * hour;
+    assert.equal(helpers.paceProjection(30, now + week * 0.4, week, now).exhaustsInMs, undefined, 'a pace that leaves room by the reset');
+    // 60% used 1h into a 5h window is 60% an hour, so the remaining 40% lasts 40 minutes of the 4 hours left.
+    near(helpers.paceProjection(60, now + 4 * hour, 5 * hour, now).exhaustsInMs, 40 * minute);
+    assert.equal(helpers.paceProjection(99.9, now + 2.5 * hour, 5 * hour, now).exhaustsInMs, minute, 'never shorter than a minute: the numbers are that old');
+  });
+
+  it('withholds a pace until 3% of a live window and 20 minutes have elapsed, or 1% for windows longer than a day', () => {
+    const { helpers } = loadClient();
+    const hour = 3_600_000;
+    const minute = 60_000;
+    const now = 1_700_000_000_000;
+    const near = (actual, expected, message) => assert.ok(Math.abs(actual - expected) < 1e-6, message ?? `${actual} ≈ ${expected}`);
+    // A 20h window is under a day, so 3% applies and is 36 minutes: the share alone decides.
+    const h20 = 20 * hour;
+    assert.equal(helpers.paceProjection(10, now + h20 * (1 - 0.025), h20, now), undefined, 'too early to be a trend');
+    near(helpers.paceProjection(1, now + h20 * (1 - 0.035), h20, now).elapsed, 3.5);
+    // A 5h window: 3% is 9 minutes, so the 20-minute floor decides.
+    assert.equal(helpers.paceProjection(10, now + 5 * hour - 19 * minute, 5 * hour, now), undefined, 'one long turn does not read as a trend');
+    near(helpers.paceProjection(1, now + 5 * hour - 20 * minute, 5 * hour, now).elapsed, 20 / 3);
+    const week = 7 * 24 * hour;
+    near(helpers.paceProjection(0, now + week * (1 - 0.02), week, now).elapsed, 2, 'a weekly window speaks up after 1%');
+    assert.equal(helpers.paceProjection(1, now + week * (1 - 0.009), week, now), undefined, 'but not before that');
+    assert.equal(helpers.paceProjection(50, now, 5 * hour, now), undefined, 'a reset that already passed');
+    assert.equal(helpers.paceProjection(50, now + 2 * hour, undefined, now), undefined, 'Z.AI MCP pools carry no duration');
+    assert.equal(helpers.paceProjection(50, undefined, 5 * hour, now), undefined, 'no reset time');
+  });
+
+  it('splits the fill into what stays until the reset and what gets consumed on the way', () => {
+    const { helpers } = loadClient();
+    const segments = (...args) => JSON.parse(JSON.stringify(helpers.fillSegments(...args)));
+    assert.deepEqual(segments(30, 50, 'used'), { solid: 30, faint: 20 }, 'used view: used so far, then the stretch to the projection');
+    assert.deepEqual(segments(30, 50, 'remaining'), { solid: 50, faint: 20 }, 'remaining view: what is left at the reset, then what gets consumed');
+    assert.deepEqual(segments(80, 100, 'used'), { solid: 80, faint: 20 }, 'a projection that overruns the window consumes the rest of the bar');
+    assert.deepEqual(segments(80, 100, 'remaining'), { solid: 0, faint: 20 }, 'nothing stays solid when usage runs out early');
+    assert.deepEqual(segments(60, 100, 'remaining'), { solid: 0, faint: 40 }, 'exactly on pace still consumes everything left');
+    assert.deepEqual(segments(0, 0, 'used'), { solid: 0, faint: 0 }, 'nothing used at a zero pace: no projection to draw');
+  });
+});
+
 describe('desktop-friendly localized durations', () => {
   it('uses Chinese only for Chinese locales and English for every other locale', () => {
     const { helpers } = loadClient();
@@ -118,6 +206,16 @@ describe('desktop-friendly localized durations', () => {
     assert.notEqual(helpers.formatResetTime(stamp, now, 'zh-CN'), helpers.formatResetTime(stamp, now, 'en'));
   });
 
+  it('gives reset times as a clock time today and a calendar date otherwise, never a weekday', () => {
+    const { helpers } = loadClient();
+    const local = (...parts) => new Date(...parts).getTime();
+    const now = local(2026, 11, 18, 8, 0);
+    assert.equal(helpers.formatResetTime(local(2026, 11, 18, 9, 13), now, 'en'), '09:13', 'same day: clock time only');
+    assert.equal(helpers.formatResetTime(local(2026, 11, 18, 9, 13), now, 'zh-CN'), '09:13', 'same day in Chinese');
+    assert.equal(helpers.formatResetTime(local(2026, 11, 20, 1, 38), now, 'en'), 'Dec 20, 01:38', 'another day: date and clock time');
+    assert.equal(helpers.formatResetTime(local(2026, 11, 20, 1, 38), now, 'zh-CN'), '12月20日 01:38', 'another day in Chinese');
+  });
+
   it('formats Chinese days and hours instead of compact 1d22h', () => {
     const { helpers } = loadClient();
     const hour = 3_600_000;
@@ -150,6 +248,71 @@ describe('desktop-friendly localized durations', () => {
     assert.equal(helpers.formatRetry(42_000, 'en'), '42 seconds');
     assert.equal(helpers.formatRetry(90_000, 'zh-CN'), '1 分钟');
     assert.equal(helpers.formatRetry(3 * 3_600_000, 'en'), '3 hours');
+  });
+});
+
+describe('window row', () => {
+  const hour = 3_600_000;
+  const minute = 60_000;
+  const now = 1_700_000_000_000;
+  // A React that builds a plain tree in one render, calling function
+  // components eagerly; hooks keep their initial values.
+  const virtualReact = () => ({
+    createElement: (type, props, ...children) => (typeof type === 'function'
+      ? type(props ?? {})
+      : { type, props: props ?? {}, children: children.flat(Infinity).filter((child) => child !== null && child !== undefined && child !== false) }),
+    Fragment: 'Fragment',
+    useCallback: (fn) => fn,
+    useEffect: () => undefined,
+    useLayoutEffect: () => undefined,
+    useRef: (value) => ({ current: value }),
+    useState: (value) => [typeof value === 'function' ? value() : value, () => undefined],
+    useId: () => 'test-id',
+  });
+  const t = (key, params) => `${key}${params ? ` ${JSON.stringify(params)}` : ''}`;
+  const find = (node, predicate) => {
+    if (!node || typeof node !== 'object') return undefined;
+    if (predicate(node)) return node;
+    for (const child of node.children ?? []) {
+      const hit = find(child, predicate);
+      if (hit) return hit;
+    }
+    return undefined;
+  };
+  const meter = (tree) => find(tree, (node) => node.props?.role === 'meter');
+  const row = (tree) => find(tree, (node) => node.props?.className === 'dsq-windowTop');
+  const fiveHourWindow = (usedPercent, resetAt) => ({ type: 'window', resource: 'tokens', label: '5h', usedPercent, resetAt, durationMs: 5 * hour });
+
+  it('reads the pace as what is left by the reset, or as when the quota runs out first', () => {
+    const { helpers } = loadClient(new Map(), { react: virtualReact() });
+    const render = (item) => helpers.WindowRow({ window: item, metric: 'used', now, measuredAt: now, locale: 'en', t });
+    // 60% used 1h into a 5h window is 60% an hour: the last 40% lasts 40 minutes of the 4 hours left.
+    assert.equal(meter(render(fiveHourWindow(60, now + 4 * hour))).props['aria-valuetext'], 'unit.used {"percent":60} · hover.runsOut {"time":"40 minutes"}');
+    // 30% used 3h in is on pace for 50%: half the window is left by the reset.
+    assert.equal(meter(render(fiveHourWindow(30, now + 2 * hour))).props['aria-valuetext'], 'unit.used {"percent":30} · hover.left {"percent":"50%"}');
+  });
+
+  it('keeps a row without a pace out of the Tab order and lets one with a pace be focused to show the card', () => {
+    const { helpers } = loadClient(new Map(), { react: virtualReact() });
+    const render = (item) => helpers.WindowRow({ window: item, metric: 'used', now, measuredAt: now, locale: 'en', t });
+    const early = render(fiveHourWindow(30, now + 5 * hour - 10 * minute));
+    assert.equal(meter(early).props['aria-valuetext'], undefined, '10 minutes into the window is no trend yet');
+    assert.equal(row(early).props.tabIndex, undefined);
+    assert.equal(row(early).props.role, undefined);
+    const paced = render(fiveHourWindow(30, now + 2 * hour));
+    assert.equal(row(paced).props.tabIndex, 0);
+    assert.equal(row(paced).props.role, 'group');
+    assert.equal(row(paced).props['aria-label'], '5h');
+  });
+
+  it('measures the pace at the snapshot, so numbers that age without changing do not look like a slowing pace', () => {
+    const { helpers } = loadClient(new Map(), { react: virtualReact() });
+    // A snapshot taken 1h into the window with 40% used is 40% an hour and runs out 1.5 hours later.
+    const snapshot = { fetchedAt: now - hour, items: [fiveHourWindow(40, now + 3 * hour)] };
+    const section = (provider) => helpers.ProviderSection({ provider, active: false, metric: 'used', now, locale: 'en', t });
+    assert.equal(meter(section({ name: 'Z.AI', snapshot })).props['aria-valuetext'], 'unit.used {"percent":40} · hover.runsOut {"time":"1 hour 30 minutes"}');
+    // Evaluated at the clock instead, 2h in, the same numbers would read as exactly on pace.
+    assert.equal(meter(section({ name: 'Z.AI', snapshot: { items: snapshot.items } })).props['aria-valuetext'], 'unit.used {"percent":40} · hover.left {"percent":"0%"}', 'without a fetch time the clock is all there is');
   });
 });
 

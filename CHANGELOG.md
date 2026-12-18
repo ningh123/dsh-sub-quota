@@ -4,6 +4,16 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 This project follows [Semantic Versioning 2.0.0](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- **Pace on the bar**: each window's bar ends its fill with a faint stretch for what gets consumed before the reset at the current pace; the solid part in front of it is used so far (Used view) or what is left at the reset (Remaining view). Hovering or tabbing to the row shows a two-row card with usage and what the pace means for the reset: what it leaves by then, or when the quota runs out if that comes first. Pace is measured as of the last refresh, so an aging snapshot does not read as a slowing pace; it needs a window with a known length and appears once 3% of it and at least 20 minutes have elapsed (1% for windows longer than a day). The card drops below the row when the panel's top edge would clip it.
+
+### Changed
+
+- **Reset times**: a calendar date and clock time ("Dec 20, 01:38") instead of a weekday for resets within the week; resets later today still show the clock time alone.
+
 ## 0.1.0 - 2026-12-18
 
 The first release, built for DSH Desktop 0.3.0-rc.4.
