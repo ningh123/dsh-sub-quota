@@ -4,7 +4,7 @@ English | [简体中文](README.zh-CN.md)
 
 Shows the coding-plan usage and prepaid balances of the providers you have already set up in DSH below the message input in DSH Desktop — no extra keys needed. Supports 9 providers: OpenCode Go, Z.AI / GLM, Kimi, DeepSeek, Moonshot, MiniMax, Anthropic, OpenAI Codex and OpenRouter.
 
-Requires **DSH Desktop 0.3.0-rc.4** (the only version verified so far). Current version **0.1.1** — see the [changelog](CHANGELOG.md).
+Requires **DSH Desktop 0.3.0-rc.4** (the only version verified so far). Current version **0.1.2** — see the [changelog](CHANGELOG.md).
 
 ## Install
 
@@ -20,7 +20,7 @@ Open any conversation and the reading appears below the message box. There is no
 
 ## Use
 
-- **The reading** shows the usage windows of the provider the current conversation uses (a new session uses DSH's default model), usually a 5-hour and a 7-day window. With several providers configured, a trailing `+N` means N more are available in the panel. Green below 40% used, amber for 40%–79%, red from 80%; a countdown appears when a window is nearly used up (80% or more) or about to reset (within 30 minutes).
+- **The reading** shows the usage windows of the provider the current conversation uses (a new session uses DSH's default model), usually a 5-hour and a 7-day window. With several providers configured, a trailing `+N` means N more are available in the panel. Green below 40% used, amber for 40%–79%, red from 80%; a countdown appears when a window is nearly used up (80% or more) or about to reset (within 30 minutes). When the window is too narrow for all of it, the reading gives its parts up in order — the `+N`, then the provider name (ellipsized first), then the chevron and the countdown — and keeps the percentages to the last; the parts come back as the window widens.
 - **The Quota & balance panel** opens when you click the reading and lists every configured provider's windows, reset times, balances and granted amounts. The heading carries the last update time and a **refresh** button that updates at once (at most once a minute per provider); **Show percentages** switches between Used and Remaining, and the current browser remembers that choice. Press Esc or click outside to close.
 - **Pace on the bar**: each window's bar carries its pace without extra text. The fill ends with a faint stretch for what gets consumed before the reset at the current pace, so a wider faint stretch means a faster pace; the solid part in front of it is what you have used so far (Used view) or what is left at the reset (Remaining view). Hover the row, or Tab to it, for a two-row card: usage, and the pace as what it leaves by the reset — or when it runs out, if that comes first. Pace is measured as of the last refresh, needs a known window length, and appears once 3% of it and at least 20 minutes have elapsed (1% for windows longer than a day), so Z.AI MCP quota shows a plain bar.
 - **Automatic updates** about every 5 minutes while the page is visible; nothing refreshes while it is hidden.

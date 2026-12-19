@@ -13,7 +13,7 @@ window.__ModuleLoader__.load({
   id: 'dsh-sub-quota',
   factory(require) {
     const React = require('react');
-    const { createPortal } = require('react-dom');
+    const { createPortal, flushSync } = require('react-dom');
     const h = React.createElement;
     const { useCallback, useEffect, useLayoutEffect, useRef, useState } = React;
 
@@ -420,6 +420,60 @@ window.__ModuleLoader__.load({
       return message;
     }
 
+    // ---------------------------------------------------------------------
+    // Narrow docks
+    // ---------------------------------------------------------------------
+
+    /**
+     * The parts of the reading the dock gives up as it narrows, first to
+     * last: the count of other providers, the provider's name, the chevron,
+     * then the reset countdown. The figures themselves are never dropped.
+     */
+    const COMPACT_ORDER = Object.freeze(['more', 'name', 'chevron', 'countdown']);
+    // Below this the ellipsized name shows too little to read ("…"), so it goes entirely.
+    const NAME_MIN_PX = 24;
+
+    /** Which parts are hidden at a compaction level: a count along COMPACT_ORDER. */
+    function hiddenParts(level) {
+      const count = Math.min(COMPACT_ORDER.length, Math.max(0, Math.floor(Number(level) || 0)));
+      return Object.fromEntries(COMPACT_ORDER.map((part, index) => [part, index < count]));
+    }
+
+    /**
+     * Whether the laid-out reading fits at a compaction level. `clipped`
+     * means the dock cut something off at the right edge; `nameCut` that the
+     * provider name was ellipsized and `nameWidth` how much of it is still
+     * visible (undefined once the name is hidden). The name may shrink only
+     * once the count of other providers is gone; with no count to drop it
+     * goes first. An ellipsized name with too little left to read is dropped
+     * as well; a short name that fits whole is fine.
+     */
+    function readingFits(level, { hasMore, clipped, nameCut, nameWidth }) {
+      if (clipped) return false;
+      if (nameCut && level === 0 && hasMore) return false;
+      return !nameCut || nameWidth >= NAME_MIN_PX;
+    }
+
+    /**
+     * The box that sizes the reading's container, for watching room come and
+     * go without a window resize. The slot renderer wraps every entry in
+     * `display: contents` anchors, which have no box, so the first ancestor
+     * with a width is the container the reading sits in (the composer's dock,
+     * which shrink-wraps its pills); the next one up is what sizes it.
+     */
+    function sizingBox(element) {
+      let container = null;
+      for (let node = element?.parentElement ?? null; node; node = node.parentElement) {
+        if (node.clientWidth === 0) continue;
+        if (container === null) {
+          container = node;
+          continue;
+        }
+        return node;
+      }
+      return null;
+    }
+
     // Glyphs share the dock's icon grammar: a 16-unit box, a one-pixel stroke
     // that does not scale with the rendered size, and artwork spanning about
     // 1.5–14.5 so the mark sits the same size as the neighbouring readings.
@@ -482,17 +536,17 @@ window.__ModuleLoader__.load({
 .dsq-mark { display:inline-flex; flex:none; }
 .dsq-mark svg { display:block; }
 .dsq-chevron { flex:none; opacity:.78; }
-.dsq-readings { display:inline-flex; align-items:center; min-width:0; overflow:hidden; gap:10px; }
-.dsq-providerReading { display:inline-flex; align-items:center; gap:6px; min-width:0; overflow:hidden; }
-.dsq-providerReading + .dsq-providerReading { padding-left:10px; border-left:1px solid var(--dsw-alias-border-l1); }
+/* As the dock narrows the reading gives its parts up in order (COMPACT_ORDER) rather than letting the dock clip whatever sits at the right edge. Only the name shrinks on its own, ellipsizing like the host pills' labels; the figures never shrink, so a reading with no room for them is cut off at the edge as a last resort. */
+.dsq-readings { display:inline-flex; align-items:center; min-width:0; overflow:hidden; gap:6px; }
 .dsq-providerName { font-weight:500; overflow:hidden; text-overflow:ellipsis; }
+.dsq-readings > .dsq-providerName { flex:0 1 auto; min-width:0; }
 .dsq-values { display:inline-flex; align-items:center; gap:5px; flex:none; }
 .dsq-val { font-variant-numeric:tabular-nums; white-space:nowrap; }
 .dsq-dot { display:inline-block; width:6px; height:6px; flex:none; border-radius:999px; }
 .dsq-bg-ok { background-color:var(--dsw-alias-state-success-primary); }
 .dsq-bg-warn { background-color:var(--dsw-alias-state-warn-primary); }
 .dsq-bg-error { background-color:var(--dsw-alias-state-error-primary); }
-.dsq-more { flex:none; padding-left:8px; border-left:1px solid var(--dsw-alias-border-l1); font-weight:500; }
+.dsq-more { flex:none; margin-left:4px; padding-left:8px; border-left:1px solid var(--dsw-alias-border-l1); font-weight:500; }
 .dsq-muted { color:var(--dsw-alias-label-secondary); }
 /* Inside the tertiary reading a secondary would be the darker text, so its muted parts share the reading's own step, as the host pills do. */
 .dsq-trigger .dsq-muted { color:inherit; }
@@ -796,6 +850,30 @@ window.__ModuleLoader__.load({
       const inFlightRef = useRef(false);
       const aliveRef = useRef(true);
       const abortRef = useRef(null);
+      const providers = Array.isArray(data?.providers) ? data.providers : [];
+      const projectedSelection = modelProjection?.next ?? modelProjection?.lastUsed ?? modelProjection?.pending ?? null;
+      const activeProviderId =
+        typeof projectedSelection?.provider === 'string' && projectedSelection.provider !== ''
+          ? projectedSelection.provider
+          : typeof data?.defaultProvider === 'string'
+            ? data.defaultProvider
+            : null;
+
+      // The reading gives its parts up in priority order (COMPACT_ORDER) as
+      // the dock narrows, instead of letting the dock clip whatever sits at
+      // its right edge. The trigger is measured after every render that may
+      // have changed its width, and a part is dropped when the one before it
+      // would be cut. Levels only go up between measurements; room coming
+      // back starts over from the full reading.
+      const [compact, setCompact] = useState(0);
+      const [relayout, setRelayout] = useState(0);
+      const readingsRef = useRef(null);
+      const nameRef = useRef(null);
+      const measuredContentRef = useRef(null);
+      const hidden = hiddenParts(compact);
+      const hasMore = providers.length > 1;
+      // The root, and with it the box that sizes the dock, exists under the same condition the render shows it.
+      const rootShown = error !== null || (data !== null && providers.length > 0);
 
       const load = useCallback(async () => {
         if (inFlightRef.current) return;
@@ -949,6 +1027,78 @@ window.__ModuleLoader__.load({
         if (open && data && (!Array.isArray(data.providers) || data.providers.length === 0)) setOpen(false);
       }, [open, data]);
 
+      useLayoutEffect(() => {
+        // Fresh numbers, another provider or the other percentage may need
+        // more or less room: start over from the full reading.
+        const last = measuredContentRef.current;
+        if (last?.data !== data || last.activeProviderId !== activeProviderId || last.metric !== metric) {
+          measuredContentRef.current = { data, activeProviderId, metric };
+          if (compact !== 0) {
+            setCompact(0);
+            return;
+          }
+        }
+        const readings = readingsRef.current;
+        if (!readings || compact >= COMPACT_ORDER.length) return;
+        const name = nameRef.current;
+        if (!readingFits(compact, {
+          hasMore,
+          clipped: readings.scrollWidth > readings.clientWidth,
+          nameCut: name !== null && name.scrollWidth > name.clientWidth,
+          nameWidth: name?.clientWidth,
+        })) {
+          setCompact(compact + 1);
+        }
+      }, [compact, relayout, data, metric, now, error, activeProviderId, hasMore]);
+
+      useEffect(() => {
+        if (!rootShown) return undefined;
+        // These run outside React's event system, so the re-render would wait
+        // for a later task and a frame could paint with the reading clipped;
+        // flushSync settles it before the browser paints.
+        const settle = (update) => {
+          if (typeof flushSync === 'function') flushSync(update);
+          else update();
+        };
+        const restart = () => settle(() => {
+          setCompact(0);
+          setRelayout((value) => value + 1);
+        });
+        const remeasure = () => settle(() => setRelayout((value) => value + 1));
+        let frame = 0;
+        const onResize = () => {
+          if (frame) return;
+          frame = requestAnimationFrame(() => {
+            frame = 0;
+            restart();
+          });
+        };
+        window.addEventListener('resize', onResize);
+        // A sidebar opening narrows the composer without resizing the window:
+        // watch the box that sizes the dock. Room appearing brings the hidden
+        // parts back; room leaving only re-measures.
+        const host = sizingBox(rootRef.current);
+        let observer = null;
+        let lastWidth = 0;
+        if (host && typeof ResizeObserver !== 'undefined') {
+          lastWidth = host.clientWidth;
+          observer = new ResizeObserver(() => {
+            const width = host.clientWidth;
+            if (width === lastWidth) return;
+            const grew = width > lastWidth;
+            lastWidth = width;
+            if (grew) restart();
+            else remeasure();
+          });
+          observer.observe(host);
+        }
+        return () => {
+          window.removeEventListener('resize', onResize);
+          if (frame) cancelAnimationFrame(frame);
+          observer?.disconnect();
+        };
+      }, [rootShown]);
+
       const manualRefresh = useCallback(async () => {
         if (manualBusy || refreshing) return;
         setManualBusy(true);
@@ -981,19 +1131,12 @@ window.__ModuleLoader__.load({
         }
       }, [manualBusy, refreshing]);
 
-      const providers = Array.isArray(data?.providers) ? data.providers : [];
       const locale = uiLocale(typeof document !== 'undefined' ? document.documentElement.lang : undefined);
       const errorText = humanError(error, t);
-      const projectedSelection = modelProjection?.next ?? modelProjection?.lastUsed ?? modelProjection?.pending ?? null;
-      const activeProviderId =
-        typeof projectedSelection?.provider === 'string' && projectedSelection.provider !== ''
-          ? projectedSelection.provider
-          : typeof data?.defaultProvider === 'string'
-            ? data.defaultProvider
-            : null;
       const activeProvider = activeProviderId ? providers.find((provider) => provider.providerId === activeProviderId) : undefined;
       // Keep the current subscription first; other configured providers stay
-      // one click away in the panel and behind the compact +N marker.
+      // one click away in the panel and behind the +N marker, the first part
+      // of the reading to go when the dock narrows.
       const orderedProviders = activeProvider
         ? [activeProvider, ...providers.filter((provider) => provider !== activeProvider)]
         : providers;
@@ -1076,7 +1219,7 @@ window.__ModuleLoader__.load({
           if (item.resource === 'mcp') parts.push(h('span', { key: key++, className: 'dsq-val dsq-muted' }, item.label.toUpperCase()));
           parts.push(h('span', { key: key++, className: `dsq-dot dsq-bg-${tone}`, 'aria-hidden': true }));
           parts.push(h('span', { key: key++, className: 'dsq-val' }, `${displayPercent(item.usedPercent, metric)}%`));
-          if (alerting && item.resetAt !== undefined) {
+          if (alerting && !hidden.countdown && item.resetAt !== undefined) {
             const countdown = formatCountdown(item.resetAt - now, locale);
             if (countdown) parts.push(h('span', { key: key++, className: 'dsq-val dsq-muted' }, countdown));
           }
@@ -1100,28 +1243,28 @@ window.__ModuleLoader__.load({
           h(QuotaCardIcon, { className: 'dsq-mark' }),
           h(
             'span',
-            { className: 'dsq-readings' },
+            { className: 'dsq-readings', ref: readingsRef },
             error && providers.length > 0
               ? h('span', { className: 'dsq-dot dsq-bg-warn', title: errorText, 'aria-hidden': true })
               : null,
             providers.length === 0
               ? h(
-                  React.Fragment,
-                  null,
+                  'span',
+                  { className: 'dsq-values' },
                   h('span', { className: 'dsq-dot dsq-bg-error', 'aria-hidden': true }),
                   h('span', { className: 'dsq-val' }, errorText ?? t('trigger.unavailable')),
                 )
               : h(
-                  'span',
-                  { className: 'dsq-providerReading' },
-                  h('span', { className: 'dsq-providerName' }, primaryProvider.name),
+                  React.Fragment,
+                  null,
+                  hidden.name ? null : h('span', { className: 'dsq-providerName', ref: nameRef }, primaryProvider.name),
                   renderSummary(primaryProvider),
                 ),
-            providers.length > 1
+            !hidden.more && providers.length > 1
               ? h('span', { className: 'dsq-more', 'aria-hidden': true }, `+${extraProviders}`)
               : null,
           ),
-          h(ChevronIcon, { className: 'dsq-chevron', open }),
+          hidden.chevron ? null : h(ChevronIcon, { className: 'dsq-chevron', open }),
         ),
       );
 
@@ -1222,6 +1365,10 @@ window.__ModuleLoader__.load({
         fillSegments,
         WindowRow,
         ProviderSection,
+        COMPACT_ORDER,
+        hiddenParts,
+        readingFits,
+        sizingBox,
         readPreferences,
         updatePreferences,
         getPreferences: () => ({ ...currentPreferences }),

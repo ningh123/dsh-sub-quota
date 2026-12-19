@@ -4,6 +4,12 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 This project follows [Semantic Versioning 2.0.0](https://semver.org/).
 
+## 0.1.2 - 2026-12-19
+
+### Fixed
+
+- **The reading keeps its figures as the window narrows**: the dock used to clip the reading from the right, so a narrow window left only the icon and the `+N` count. The reading now measures itself after every render and gives its parts up in order instead — the `+N` first, then the provider name (ellipsized like the native pills' labels before it goes), then the chevron and the reset countdown — and only ever cuts the percentages as a last resort. The parts come back when the window or the composer widens (window resize or the dock's box resizing) and the order is recomputed whenever fresh numbers arrive.
+
 ## 0.1.1 - 2026-12-18
 
 ### Added

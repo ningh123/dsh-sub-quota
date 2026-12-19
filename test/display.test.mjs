@@ -251,13 +251,9 @@ describe('desktop-friendly localized durations', () => {
   });
 });
 
-describe('window row', () => {
-  const hour = 3_600_000;
-  const minute = 60_000;
-  const now = 1_700_000_000_000;
-  // A React that builds a plain tree in one render, calling function
-  // components eagerly; hooks keep their initial values.
-  const virtualReact = () => ({
+// A React that builds a plain tree in one render, calling function
+// components eagerly; hooks keep their initial values.
+const virtualReact = () => ({
     createElement: (type, props, ...children) => (typeof type === 'function'
       ? type(props ?? {})
       : { type, props: props ?? {}, children: children.flat(Infinity).filter((child) => child !== null && child !== undefined && child !== false) }),
@@ -269,6 +265,11 @@ describe('window row', () => {
     useState: (value) => [typeof value === 'function' ? value() : value, () => undefined],
     useId: () => 'test-id',
   });
+
+describe('window row', () => {
+  const hour = 3_600_000;
+  const minute = 60_000;
+  const now = 1_700_000_000_000;
   const t = (key, params) => `${key}${params ? ` ${JSON.stringify(params)}` : ''}`;
   const find = (node, predicate) => {
     if (!node || typeof node !== 'object') return undefined;
@@ -313,6 +314,122 @@ describe('window row', () => {
     assert.equal(meter(section({ name: 'Z.AI', snapshot })).props['aria-valuetext'], 'unit.used {"percent":40} · hover.runsOut {"time":"1 hour 30 minutes"}');
     // Evaluated at the clock instead, 2h in, the same numbers would read as exactly on pace.
     assert.equal(meter(section({ name: 'Z.AI', snapshot: { items: snapshot.items } })).props['aria-valuetext'], 'unit.used {"percent":40} · hover.left {"percent":"0%"}', 'without a fetch time the clock is all there is');
+  });
+});
+
+describe('narrow dock compaction', () => {
+  const plain = (value) => JSON.parse(JSON.stringify(value));
+
+  it('gives the parts of the reading up in priority order and never the figures', () => {
+    const { helpers } = loadClient();
+    assert.deepEqual([...helpers.COMPACT_ORDER], ['more', 'name', 'chevron', 'countdown']);
+    const none = { more: false, name: false, chevron: false, countdown: false };
+    assert.deepEqual(plain(helpers.hiddenParts(0)), none);
+    assert.deepEqual(plain(helpers.hiddenParts(1)), { ...none, more: true }, 'the count of other providers goes first');
+    assert.deepEqual(plain(helpers.hiddenParts(2)), { ...none, more: true, name: true }, 'then the provider name');
+    assert.deepEqual(plain(helpers.hiddenParts(3)), { ...none, more: true, name: true, chevron: true }, 'then the chevron');
+    assert.deepEqual(plain(helpers.hiddenParts(4)), { more: true, name: true, chevron: true, countdown: true }, 'then the countdown');
+    assert.deepEqual(plain(helpers.hiddenParts(9)), plain(helpers.hiddenParts(4)), 'levels past the last part clamp');
+    assert.deepEqual(plain(helpers.hiddenParts(-1)), none);
+    assert.deepEqual(plain(helpers.hiddenParts(Number.NaN)), none);
+  });
+
+  it('drops the +N count before the name may ellipsize, then a name with nothing left to read, and never accepts a clipped reading', () => {
+    const { helpers } = loadClient();
+    assert.equal(helpers.readingFits(0, { hasMore: true, clipped: false, nameCut: false, nameWidth: 70 }), true, 'the full reading');
+    assert.equal(helpers.readingFits(0, { hasMore: true, clipped: false, nameCut: true, nameWidth: 60 }), false, 'a name starting to ellipsize means the count has to go first');
+    assert.equal(helpers.readingFits(0, { hasMore: false, clipped: false, nameCut: true, nameWidth: 60 }), true, 'with no count to drop, the name may ellipsize');
+    assert.equal(helpers.readingFits(1, { hasMore: true, clipped: false, nameCut: true, nameWidth: 60 }), true, 'once the count is gone the name may ellipsize');
+    assert.equal(helpers.readingFits(1, { hasMore: true, clipped: false, nameCut: true, nameWidth: 10 }), false, 'a name shrunk to a bare ellipsis is dropped instead');
+    assert.equal(helpers.readingFits(1, { hasMore: false, clipped: false, nameCut: true, nameWidth: 24 }), true, 'the smallest readable name still fits');
+    assert.equal(helpers.readingFits(0, { hasMore: true, clipped: false, nameCut: false, nameWidth: 15 }), true, 'a short name that fits whole stays at every width');
+    assert.equal(helpers.readingFits(2, { hasMore: true, clipped: false, nameCut: false }), true, 'nothing to check about a hidden name');
+    for (const level of [0, 1, 2, 3]) {
+      assert.equal(helpers.readingFits(level, { hasMore: true, clipped: true, nameCut: false }), false, `level ${level}: something cut off at the edge never fits`);
+    }
+  });
+
+  it('finds the box that sizes the dock past the slot renderer\'s display: contents anchors', () => {
+    const { helpers } = loadClient();
+    const el = (clientWidth, parentElement) => ({ clientWidth, parentElement });
+    const composer = el(900, null);
+    const dock = el(420, composer);
+    const root = el(197, el(0, el(0, dock)));
+    assert.equal(helpers.sizingBox(root), composer, 'the dock shrink-wraps its pills; the composer root above it is what sizes it');
+    const heroColumn = el(700, null);
+    const heroSlot = el(197, el(0, el(0, heroColumn)));
+    assert.equal(helpers.sizingBox(el(197, heroSlot)), heroColumn);
+    assert.equal(helpers.sizingBox(el(197, null)), null, 'nothing to watch without ancestors');
+    assert.equal(helpers.sizingBox(el(197, el(0, null))), null, 'a hidden ancestor chain has no box to watch');
+    assert.equal(helpers.sizingBox(el(197, el(300, null))), null, 'a lone container has no sizer above it');
+  });
+
+  it('renders the reading without its dropped parts, keeping the figures to the last', () => {
+    const hour = 3_600_000;
+    const minute = 60_000;
+    const now = 1_700_000_000_000;
+    const windowItem = (label, usedPercent, resetAt, durationMs) => ({ type: 'window', resource: 'tokens', label, usedPercent, resetAt, durationMs });
+    const payload = {
+      ok: true, defaultProvider: 'zai', refreshing: false,
+      providers: [
+        { id: 'p1', providerId: 'zai', name: 'Z.AI', loading: false, stale: false, snapshot: { fetchedAt: now, items: [
+          windowItem('5h', 85, now + 40 * minute, 5 * hour),
+          windowItem('7d', 12, now + 48 * hour, 7 * 24 * hour),
+        ] } },
+        { id: 'p2', providerId: 'deepseek', name: 'DeepSeek', loading: false, stale: false, snapshot: { fetchedAt: now, items: [] } },
+        { id: 'p3', providerId: 'opencode', name: 'OpenCode Go', loading: false, stale: false, snapshot: { fetchedAt: now, items: [] } },
+      ],
+    };
+    const t = (key, params) => `${key}${params ? ` ${JSON.stringify(params)}` : ''}`;
+    const text = (node) => typeof node === 'string' || typeof node === 'number'
+      ? String(node)
+      : (node?.children ?? []).map(text).join('');
+    const byClass = (node, className) => {
+      if (!node || typeof node !== 'object') return undefined;
+      if (node.props?.className === className) return node;
+      for (const child of node.children ?? []) {
+        const hit = byClass(child, className);
+        if (hit) return hit;
+      }
+      return undefined;
+    };
+    const render = (compact) => {
+      // SubQuota's useState calls in order: preference metric, data, error,
+      // open, now, manualBusy, notice, position, compact, relayout.
+      const states = [{ metric: 'used' }, payload, null, false, now, false, null, null, compact, 0];
+      const react = {
+        ...virtualReact(),
+        useState: (initial) => [states.length > 0 ? states.shift() : (typeof initial === 'function' ? initial() : initial), () => undefined],
+      };
+      const { plugin } = loadClient(new Map(), { react });
+      let component;
+      plugin.apply({
+        effect(run) { return run(); },
+        locale: { register: () => () => undefined, bind: () => t },
+        slots: { inject: (name, register) => register(), register: (options, comp) => { component ??= comp; return () => undefined; } },
+      });
+      return component({ t, useProjection: () => undefined });
+    };
+
+    const full = byClass(render(0), 'dsq-trigger');
+    assert.equal(text(byClass(full, 'dsq-providerName')), 'Z.AI');
+    assert.equal(text(byClass(full, 'dsq-values')), '85%40 minutes12%', 'an exhausted window shows its percentage and countdown');
+    assert.equal(text(byClass(full, 'dsq-more')), '+2');
+    assert.ok(byClass(full, 'dsq-chevron'), 'the chevron marks the reading as a control');
+
+    const noCount = byClass(render(1), 'dsq-trigger');
+    assert.equal(byClass(noCount, 'dsq-more'), undefined, 'the +N count is the first to go');
+    assert.equal(text(byClass(noCount, 'dsq-providerName')), 'Z.AI', 'the name stays while there is room for it');
+    assert.ok(byClass(noCount, 'dsq-chevron'));
+
+    const figuresOnly = byClass(render(2), 'dsq-trigger');
+    assert.equal(byClass(figuresOnly, 'dsq-providerName'), undefined, 'the name goes before the figures');
+    assert.equal(text(byClass(figuresOnly, 'dsq-values')), '85%40 minutes12%', 'every figure is still there');
+    assert.ok(byClass(figuresOnly, 'dsq-chevron'));
+
+    assert.equal(byClass(byClass(render(3), 'dsq-trigger'), 'dsq-chevron'), undefined, 'the chevron goes next');
+    const last = byClass(byClass(render(4), 'dsq-trigger'), 'dsq-values');
+    assert.equal(text(last), '85%12%', 'the countdown goes last; the percentages never do');
   });
 });
 
