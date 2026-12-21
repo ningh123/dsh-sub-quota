@@ -162,6 +162,24 @@ window.__ModuleLoader__.load({
       return window.resetAt !== undefined && window.resetAt - now <= RESET_ALERT_MS;
     }
 
+    /**
+     * The earliest reset still ahead across every provider's windows, or
+     * undefined when none is known. When it passes, the numbers on screen
+     * describe the previous cycle whatever their age, and the Host no longer
+     * counts the snapshot fresh, so a poll right then fetches again.
+     */
+    function nextResetAt(providers, now) {
+      let next;
+      for (const provider of Array.isArray(providers) ? providers : []) {
+        const items = Array.isArray(provider?.snapshot?.items) ? provider.snapshot.items : [];
+        for (const item of items) {
+          if (item?.type !== 'window' || typeof item.resetAt !== 'number' || !(item.resetAt > now)) continue;
+          if (next === undefined || item.resetAt < next) next = item.resetAt;
+        }
+      }
+      return next;
+    }
+
     /** The displayed percentage for a window under the active preference. */
     function displayPercent(usedPercent, metric) {
       const used = clampPercent(usedPercent);
@@ -957,6 +975,21 @@ window.__ModuleLoader__.load({
         return () => clearInterval(clock);
       }, [open, data]);
 
+      // A window's countdown reaching zero makes the figures beside it wrong
+      // at once, so fetch again right then rather than at the next poll; the
+      // Host treats a snapshot whose window has reset as no longer fresh and
+      // honours the per-provider request floor as usual. The margin puts the
+      // request past the reset so the Host agrees it has passed. Measured
+      // against the clock rather than the `now` state: a reset just passed
+      // must drop out at once, or a floor still closed would re-arm this
+      // every time the same numbers came back.
+      const upcomingReset = nextResetAt(providers, Date.now());
+      useEffect(() => {
+        if (upcomingReset === undefined || document.visibilityState === 'hidden') return undefined;
+        const timer = setTimeout(() => { void load(); }, Math.max(0, upcomingReset - Date.now()) + 100);
+        return () => clearTimeout(timer);
+      }, [upcomingReset, load]);
+
       // Move the portaled panel with its trigger; close on Escape/outside.
       const updatePosition = useCallback(() => {
         const trigger = triggerRef.current;
@@ -1363,6 +1396,7 @@ window.__ModuleLoader__.load({
         elapsedPercent,
         paceProjection,
         fillSegments,
+        nextResetAt,
         WindowRow,
         ProviderSection,
         COMPACT_ORDER,

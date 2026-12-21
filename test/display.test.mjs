@@ -162,6 +162,23 @@ describe('window elapsed time and pace', () => {
     assert.deepEqual(segments(60, 100, 'remaining'), { solid: 0, faint: 40 }, 'exactly on pace still consumes everything left');
     assert.deepEqual(segments(0, 0, 'used'), { solid: 0, faint: 0 }, 'nothing used at a zero pace: no projection to draw');
   });
+
+  it('finds the earliest reset still ahead across providers, for the fetch at the countdown’s end', () => {
+    const { helpers } = loadClient();
+    const now = 1_700_000_000_000;
+    const window = (label, resetAt) => ({ type: 'window', resource: 'tokens', label, usedPercent: 50, resetAt, durationMs: 1 });
+    const providers = [
+      { id: 'p1', snapshot: { fetchedAt: now - 1000, items: [{ type: 'balance', symbol: '¥', total: 1, granted: 0 }, window('7d', now + 86_400_000)] } },
+      { id: 'p2', snapshot: { fetchedAt: now - 1000, items: [window('5h', now + 600_000), window('30d', now + 3 * 86_400_000)] } },
+      { id: 'p3', snapshot: { fetchedAt: now - 1000, items: [window('5h', now - 5)] } },
+      { id: 'p4' },
+    ];
+    assert.equal(helpers.nextResetAt(providers, now), now + 600_000, 'the nearest ahead, across providers');
+    assert.equal(helpers.nextResetAt(providers, now + 600_000), now + 86_400_000, 'a reset that just passed drops out');
+    assert.equal(helpers.nextResetAt([{ id: 'p3' }, { id: 'p4' }], now), undefined, 'nothing ahead: no fetch to arm');
+    assert.equal(helpers.nextResetAt([], now), undefined);
+    assert.equal(helpers.nextResetAt(undefined, now), undefined);
+  });
 });
 
 describe('desktop-friendly localized durations', () => {

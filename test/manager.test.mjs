@@ -160,6 +160,39 @@ describe('QuotaManager collection and gates', () => {
     manager.dispose();
   });
 
+  it('refreshes a snapshot whose window has reset even inside the TTL, marked stale until then', async () => {
+    let calls = 0;
+    const fetchImpl = async () => {
+      calls += 1;
+      // The first reading's 5h window resets 200ms after it was taken; the next one starts a fresh cycle.
+      return jsonResponse({ usage: { rollingUsage: { usagePercent: calls === 1 ? 95 : 2, resetInSec: calls === 1 ? 0.2 : 3600 } } });
+    };
+    let now = 10_000_000;
+    const manager = new QuotaManager(routeContext({ fetchImpl }), { fetchImpl, now: () => now, ttlMs: 5000, minIntervalMs: 100 });
+    await manager.poll();
+    await waitFor(() => manager.publicState().refreshing === false);
+    assert.equal(calls, 1);
+    assert.equal(manager.publicState().providers[0].stale, false);
+
+    // Well inside the TTL, but the window has reset: the next poll fetches and the old figures read stale meanwhile.
+    now += 250;
+    const reset = await manager.poll();
+    assert.equal(reset.providers[0].stale, true);
+    assert.equal(reset.providers[0].status, 'refreshing');
+    await waitFor(() => manager.publicState().refreshing === false);
+    assert.equal(calls, 2);
+    const fresh = manager.publicState();
+    assert.equal(fresh.providers[0].stale, false);
+    assert.equal(fresh.providers[0].snapshot.items[0].usedPercent, 2);
+
+    // A fresh cycle is cached as usual.
+    now += 250;
+    await manager.poll();
+    await sleep(10);
+    assert.equal(calls, 2);
+    manager.dispose();
+  });
+
   it('honors the per-provider request floor on manual refresh until it opens', async () => {
     let calls = 0;
     const fetchImpl = async () => {

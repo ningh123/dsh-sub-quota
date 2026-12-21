@@ -4,6 +4,24 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 This project follows [Semantic Versioning 2.0.0](https://semver.org/).
 
+## Unreleased
+
+### Fixed
+
+- **The figures refresh when a window's countdown ends**: a reset used to leave the previous cycle's percentages on screen for up to the five-minute cache. A snapshot whose window has reset is no longer treated as fresh by the Host, so the next poll fetches again and the reading wears the stale mark meanwhile; the page also asks for fresh numbers right as the countdown reaches zero instead of waiting for the next poll. The one-minute per-provider request floor still applies.
+
+## 0.1.2 - 2026-12-19
+
+### Fixed
+
+- **The reading keeps its figures as the window narrows**: the dock used to clip the reading from the right, so a narrow window left only the icon and the `+N` count. The reading now measures itself after every render and gives its parts up in order instead — the `+N` first, then the provider name (ellipsized like the native pills' labels before it goes), then the chevron and the reset countdown — and only ever cuts the percentages as a last resort. The parts come back when the window or the composer widens (window resize or the dock's box resizing) and the order is recomputed whenever fresh numbers arrive.
+
+## 0.1.1 - 2026-12-18
+
+### Fixed
+
+- **The figures refresh when a window's countdown ends**: a reset used to leave the previous cycle's percentages on screen for up to the five-minute cache. A snapshot whose window has reset is no longer treated as fresh by the Host, so the next poll fetches again and the reading wears the stale mark meanwhile; the page also asks for fresh numbers right as the countdown reaches zero instead of waiting for the next poll. The one-minute per-provider request floor still applies.
+
 ## 0.1.2 - 2026-12-19
 
 ### Fixed
