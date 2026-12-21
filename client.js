@@ -365,6 +365,222 @@ window.__ModuleLoader__.load({
       return preferences;
     }
 
+
+    // ---------------------------------------------------------------------
+    // Rolling figures
+    // ---------------------------------------------------------------------
+
+    function reducedMotion() {
+      return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    }
+
+    const NUMBER_TOKEN = /\d+(?:\.\d+)?|\D+/g;
+
+    /**
+     * Character cells for one number moving from `previous` to `current`
+     * (strings of digits with an optional fraction). Integer parts align
+     * from the right and fractions from the left of the decimal point, so
+     * each cell pairs the digit that gives way with the one that takes its
+     * place; a cell with one side only is a digit arriving or leaving.
+     * `prevAt` is where the giving-way character stood in the previous
+     * text, so its column keeps its place in the DOM.
+     */
+    function numberCells(previous, current) {
+      const [pi, pf] = previous.split('.');
+      const [ci, cf] = current.split('.');
+      const ints = [];
+      for (let k = 0; k < Math.max(pi.length, ci.length); k += 1) {
+        ints.unshift({ prev: pi[pi.length - 1 - k], curr: ci[ci.length - 1 - k], prevAt: pi.length - 1 - k });
+      }
+      const cells = [...ints];
+      if (pf !== undefined || cf !== undefined) {
+        cells.push({ prev: pf !== undefined ? '.' : undefined, curr: cf !== undefined ? '.' : undefined, prevAt: pi.length });
+      }
+      for (let k = 0; k < Math.max(pf?.length ?? 0, cf?.length ?? 0); k += 1) {
+        cells.push({ prev: pf?.[k], curr: cf?.[k], prevAt: pi.length + 1 + k });
+      }
+      return cells;
+    }
+
+    /**
+     * How `current` takes `previous`'s place, text for text: the two must
+     * share every run of non-numeric characters in the same order (so
+     * "已用 95%" gives way to "已用 2%", but not to "剩余 98%"), and then
+     * each number is split into cells. A cell whose character changes
+     * rolls; the rest stay put. `up` is whether the first number grows.
+     * Undefined when the text cannot roll into the other and is simply
+     * replaced.
+     */
+    function rollPlan(previous, current) {
+      if (typeof previous !== 'string' || typeof current !== 'string' || previous === current) return undefined;
+      const before = previous.match(NUMBER_TOKEN) ?? [];
+      const after = current.match(NUMBER_TOKEN) ?? [];
+      if (before.length !== after.length) return undefined;
+      const cells = [];
+      let up;
+      let offset = 0;
+      for (let i = 0; i < before.length; i += 1) {
+        const isNumber = /^\d/.test(before[i]);
+        if (isNumber !== /^\d/.test(after[i])) return undefined;
+        if (!isNumber) {
+          if (before[i] !== after[i]) return undefined;
+          for (let j = 0; j < after[i].length; j += 1) {
+            cells.push({ prev: before[i][j], curr: after[i][j], roll: false, prevAt: offset + j });
+          }
+        } else {
+          if (up === undefined) up = Number(before[i]) <= Number(after[i]);
+          for (const cell of numberCells(before[i], after[i])) {
+            cells.push({
+              ...cell,
+              prevAt: cell.prev !== undefined ? offset + cell.prevAt : undefined,
+              roll: cell.prev !== cell.curr,
+            });
+          }
+        }
+        offset += before[i].length;
+      }
+      return { up: up !== false, cells };
+    }
+
+    // ---------------------------------------------------------------------
+    // Glyph widths
+    // ---------------------------------------------------------------------
+
+    const GLYPH_WIDTHS = new Map();
+
+    /**
+     * Advance width of each figure character in the font of `host`,
+     * measured with a hidden probe inside it (so the probe inherits
+     * exactly that font: the `font` shorthand does not serialize once
+     * `font-variant-numeric` is set, and a copied string would measure
+     * another font). Digits cannot be assumed to share a width:
+     * `tabular-nums` only takes effect where the font has the feature, and
+     * with -apple-system falling back to a font without it a `1` is
+     * visibly narrower than a `5`. Cached per font. Undefined outside a
+     * document.
+     */
+    function glyphWidths(host) {
+      if (typeof document === 'undefined' || !host) return undefined;
+      const style = getComputedStyle(host);
+      const key = [style.fontFamily, style.fontSize, style.fontWeight, style.fontStyle, style.fontStretch, style.fontVariantNumeric, style.fontFeatureSettings, style.letterSpacing].join('|');
+      const cached = GLYPH_WIDTHS.get(key);
+      if (cached) return cached;
+      const probe = document.createElement('span');
+      probe.className = 'dsq-probe';
+      host.appendChild(probe);
+      const widths = new Map();
+      for (const character of '0123456789.%,:') {
+        probe.textContent = character;
+        widths.set(character, probe.getBoundingClientRect().width);
+      }
+      probe.remove();
+      GLYPH_WIDTHS.set(key, widths);
+      return widths;
+    }
+
+    /**
+     * Text whose digits roll into place when it changes, in the panel and
+     * in the reading below the input.
+     *
+     * Every character is always a column of its own — a box clipped to one
+     * line, as wide as the character in it — whether it is moving or not.
+     * A roll only adds the new digit beneath or above the old one in its
+     * column and slides the strip, then leaves the new digit there. So the
+     * figure's geometry is identical before, during and after a roll: the
+     * text never jumps as a roll starts or ends, which it would if a text
+     * node gave way to boxes (shaping and kerning differ between the two).
+     * A digit that arrives gets a column of its own that widens from
+     * nothing as the digit rolls up into it; the column of one that goes
+     * narrows over it to nothing. Both take the roll's 420ms, so the text
+     * around the figure glides instead of jumping when the count of digits
+     * changes.
+     *
+     * A new `identity` (another provider, the other percentage) or text of
+     * another shape is replaced at once, since nothing moved; so is any
+     * change under reduced motion. The element is not a live region and
+     * attributes for assistive technology carry the text, so the moving
+     * digits are never announced. `onSettled` runs once the roll ends.
+     */
+    function RollingText({ text, identity, onSettled }) {
+      const [state, setState] = useState({ text, identity, plan: undefined });
+      // Every strip of the figure ends together; the first to report ends
+      // the roll, and a late report from a strip already gone changes nothing.
+      const settledText = useRef(undefined);
+      // The first column doubles as the font probe: its computed font is
+      // the figure's, measured once per font.
+      const probeRef = useRef(null);
+      const [widths, setWidths] = useState(undefined);
+      useLayoutEffect(() => {
+        const probe = probeRef.current;
+        if (probe) setWidths(glyphWidths(probe));
+      }, []);
+      // Derived during render: the frame that shows the change is already
+      // the first frame of the roll, with the old digit still in view.
+      if (state.text !== text || state.identity !== identity) {
+        const plan = state.identity === identity && !reducedMotion() ? rollPlan(state.text, text) : undefined;
+        setState({ text, identity, plan });
+      }
+      const plan = state.plan;
+      const settle = () => {
+        if (plan === undefined || settledText.current === state.text) return;
+        settledText.current = state.text;
+        setState((current) => (current.plan ? { text: current.text, identity: current.identity, plan: undefined } : current));
+        onSettled?.();
+      };
+      // A column keeps its DOM node while it shows the same character, by
+      // the key of where that character stood before; an arriving digit's
+      // column is new, and mounts with its width animation.
+      const items = plan
+        ? plan.cells
+        : [...text].map((character, index) => ({ curr: character, roll: false, prevAt: index }));
+      const rollKey = plan ? state.text : 'settled';
+      return items.map((cell, index) => {
+        let className = 'dsq-roll';
+        let stripClass = 'dsq-rollStrip';
+        let stack;
+        let style;
+        if (!cell.roll) {
+          stack = [cell.curr];
+        } else if (cell.curr === undefined) {
+          className += ' dsq-rollLeave';
+          stack = [cell.prev];
+        } else if (cell.prev === undefined) {
+          className += ' dsq-rollArrive';
+          stack = [cell.curr];
+        } else {
+          stripClass += plan.up ? ' dsq-rollUp' : ' dsq-rollDown';
+          stack = plan.up ? [cell.prev, cell.curr] : [cell.curr, cell.prev];
+          // Digits need not share a width, so the column glides from the
+          // old digit's to the new one's in step with the roll; left to
+          // its content it would keep the wider one until the roll ends
+          // and then snap to the narrower.
+          const from = widths?.get(cell.prev);
+          const to = widths?.get(cell.curr);
+          if (from !== undefined && to !== undefined && from !== to) {
+            className += ' dsq-rollResize';
+            style = { '--dsq-from': `${from}px`, '--dsq-to': `${to}px` };
+          }
+        }
+        return h(
+          'span',
+          { key: cell.prevAt ?? `new${index}`, className, style, ref: index === 0 ? probeRef : undefined, onAnimationEnd: cell.roll ? settle : undefined },
+          // The strip is keyed by the roll so a second roll in the same
+          // direction restarts the animation.
+          h(
+            'span',
+            { key: rollKey, className: stripClass, onAnimationEnd: cell.roll ? settle : undefined },
+            stack.map((character, at) => h('span', { key: at, className: 'dsq-rollCell' }, character)),
+          ),
+        );
+      });
+    }
+
+    /** The dock's percentage. The reading's label carries the value, so its digits stay out of the accessibility tree. */
+    function PercentText({ value, identity, onSettled }) {
+      return h('span', { className: 'dsq-val', 'aria-hidden': true }, h(RollingText, { text: `${value}%`, identity, onSettled }));
+    }
+
     function displayPlanLevel(level) {
       if (typeof level !== 'string' || level.trim() === '') return undefined;
       return level.charAt(0).toUpperCase() + level.slice(1);
@@ -560,6 +776,27 @@ window.__ModuleLoader__.load({
 .dsq-readings > .dsq-providerName { flex:0 1 auto; min-width:0; }
 .dsq-values { display:inline-flex; align-items:center; gap:5px; flex:none; }
 .dsq-val { font-variant-numeric:tabular-nums; white-space:nowrap; }
+/* Rolling figures: each digit that changes sits in a column clipped to one line and as wide as its own digit (never a fixed 1ch: the unit measures the font's default zero, not the tabular digit, and the figure would change width as a roll starts and ends), with the old digit and the new one stacked; the strip slides up when the number grows and down when it falls. A digit being added rolls up into view while its column widens from nothing to its own width, and the column of one that goes narrows over it to nothing, in the same 420ms, so the text around the figure glides instead of jumping when the count of digits changes. interpolate-size lets width animate to auto. Digits that stay put are plain text. */
+.dsq-roll { display:inline-block; overflow:hidden; height:1lh; vertical-align:bottom; interpolate-size:allow-keywords; }
+/* No compositor layer: on one, text snaps to whole pixels as it moves and reads as drifting. The strips are tiny; repainting them is nothing. */
+.dsq-rollStrip { display:flex; flex-direction:column; }
+.dsq-rollCell { display:block; }
+/* The measuring probe: absolutely positioned inside a column so it inherits the figure's font, and never seen. */
+.dsq-probe { position:absolute; visibility:hidden; white-space:pre; pointer-events:none; }
+.dsq-rollUp { animation:dsq-rollUp 420ms cubic-bezier(.2,.7,.2,1) both; }
+/* A strip rolling down starts at -50% (the old digit is its second cell); the base transform holds that position too, so a frame painted before the animation applies still shows the old digit rather than flashing the new one. */
+.dsq-rollDown { transform:translateY(-50%); animation:dsq-rollDown 420ms cubic-bezier(.2,.7,.2,1) both; }
+.dsq-rollArrive { animation:dsq-arriveW 420ms cubic-bezier(.2,.7,.2,1) both; }
+.dsq-rollArrive .dsq-rollStrip { animation:dsq-arriveY 420ms cubic-bezier(.2,.7,.2,1) both; }
+.dsq-rollLeave { animation:dsq-leaveW 420ms cubic-bezier(.2,.7,.2,1) both; }
+/* A digit giving way to one of another width: the column glides between the two measured widths, in step with the roll. */
+.dsq-rollResize { animation:dsq-resize 420ms cubic-bezier(.2,.7,.2,1) both; }
+@keyframes dsq-resize { from { width:var(--dsq-from); } to { width:var(--dsq-to); } }
+@keyframes dsq-rollUp { from { transform:translateY(0); } to { transform:translateY(-50%); } }
+@keyframes dsq-rollDown { from { transform:translateY(-50%); } to { transform:translateY(0); } }
+@keyframes dsq-arriveW { from { width:0; } to { width:auto; } }
+@keyframes dsq-arriveY { from { transform:translateY(100%); } to { transform:translateY(0); } }
+@keyframes dsq-leaveW { from { width:auto; } to { width:0; } }
 .dsq-dot { display:inline-block; width:6px; height:6px; flex:none; border-radius:999px; }
 .dsq-bg-ok { background-color:var(--dsw-alias-state-success-primary); }
 .dsq-bg-warn { background-color:var(--dsw-alias-state-warn-primary); }
@@ -635,7 +872,8 @@ window.__ModuleLoader__.load({
 .dsq-hint { color:var(--dsw-alias-label-secondary); }
 .dsq-spin { animation:dsq-rotate .9s linear infinite; }
 @keyframes dsq-rotate { to { transform:rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .dsq-spin, .dsq-hover { animation:none; } .dsq-meterFill, .dsq-chevron { transition:none !important; } }
+/* Should motion be reduced while a roll is under way, the strips stop animating: show the digit each was rolling to, an arriving digit's place at full width, a leaving digit's closed. */
+@media (prefers-reduced-motion: reduce) { .dsq-spin, .dsq-hover { animation:none; } .dsq-rollStrip, .dsq-rollArrive, .dsq-rollLeave, .dsq-rollResize { animation:none; } .dsq-rollDown { transform:none; } .dsq-rollLeave { width:0; } .dsq-rollUp > :first-child, .dsq-rollDown > :last-child { display:none; } .dsq-meterFill, .dsq-chevron { transition:none !important; } }
 `;
 
     // ---------------------------------------------------------------------
@@ -654,6 +892,12 @@ window.__ModuleLoader__.load({
       const used = clampPercent(item.usedPercent);
       const tone = usageTone(used);
       const shown = displayPercent(used, metric);
+      // The figures roll digit by digit to a new value (a reset's 95% to
+      // 2%, or a few points between refreshes) while every attribute for
+      // assistive technology carries the value they land on.
+      const figureText = metric === 'remaining'
+        ? t('panel.percentRemaining', { percent: shown })
+        : t('panel.percentUsed', { percent: shown });
       const ariaUnit = metric === 'remaining' ? t('unit.remaining', { percent: shown }) : t('unit.used', { percent: shown });
       const hasReset = item.resetAt !== undefined && item.resetAt > now;
       const countdown = hasReset ? formatCountdown(item.resetAt - now, locale) : undefined;
@@ -742,9 +986,7 @@ window.__ModuleLoader__.load({
                 })
               : null,
           ),
-          h('span', { className: 'dsq-windowUsed' }, metric === 'remaining'
-            ? t('panel.percentRemaining', { percent: shown })
-            : t('panel.percentUsed', { percent: shown })),
+          h('span', { className: 'dsq-windowUsed' }, h(RollingText, { text: figureText, identity: metric })),
         ),
         resetText ? h('div', { className: 'dsq-reset' }, resetText) : null,
         item.tools && item.tools.length
@@ -1251,7 +1493,11 @@ window.__ModuleLoader__.load({
           const tone = usageTone(item.usedPercent);
           if (item.resource === 'mcp') parts.push(h('span', { key: key++, className: 'dsq-val dsq-muted' }, item.label.toUpperCase()));
           parts.push(h('span', { key: key++, className: `dsq-dot dsq-bg-${tone}`, 'aria-hidden': true }));
-          parts.push(h('span', { key: key++, className: 'dsq-val' }, `${displayPercent(item.usedPercent, metric)}%`));
+          // Figures roll to a new value; a roll that changed their width re-measures the reading.
+          parts.push(h(PercentText, {
+            key: key++, value: displayPercent(item.usedPercent, metric), identity: `${provider.id}|${metric}`,
+            onSettled: () => setRelayout((value) => value + 1),
+          }));
           if (alerting && !hidden.countdown && item.resetAt !== undefined) {
             const countdown = formatCountdown(item.resetAt - now, locale);
             if (countdown) parts.push(h('span', { key: key++, className: 'dsq-val dsq-muted' }, countdown));
@@ -1397,6 +1643,9 @@ window.__ModuleLoader__.load({
         paceProjection,
         fillSegments,
         nextResetAt,
+        rollPlan,
+        RollingText,
+        PercentText,
         WindowRow,
         ProviderSection,
         COMPACT_ORDER,

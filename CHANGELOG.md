@@ -6,17 +6,9 @@ This project follows [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## Unreleased
 
-### Fixed
+### Added
 
-- **The figures refresh when a window's countdown ends**: a reset used to leave the previous cycle's percentages on screen for up to the five-minute cache. A snapshot whose window has reset is no longer treated as fresh by the Host, so the next poll fetches again and the reading wears the stale mark meanwhile; the page also asks for fresh numbers right as the countdown reaches zero instead of waiting for the next poll. The one-minute per-provider request floor still applies.
-
-## 0.1.2 - 2026-12-19
-
-### Fixed
-
-- **The reading keeps its figures as the window narrows**: the dock used to clip the reading from the right, so a narrow window left only the icon and the `+N` count. The reading now measures itself after every render and gives its parts up in order instead — the `+N` first, then the provider name (ellipsized like the native pills' labels before it goes), then the chevron and the reset countdown — and only ever cuts the percentages as a last resort. The parts come back when the window or the composer widens (window resize or the dock's box resizing) and the order is recomputed whenever fresh numbers arrive.
-
-## 0.1.1 - 2026-12-18
+- **Figures roll digit by digit**: when a window's percentage changes, in the panel and in the reading below the input, only the digits that differ roll — up when the number grows, down when it falls, while the rest stay put, like an odometer; an added digit rolls up into view as its place opens and the place of a removed one closes over it, in the same beat, so the text around the figure glides rather than jumps when the count of digits changes. So a reset's 95% to 2% drops the tens digit and rolls the units, and 42% to 43% moves one digit. Every character, moving or not, is drawn the same way, and a digit giving way to one of another width (the system font's digits are not tabular) has its column glide between the two measured widths in step with the roll, so the figure's width and spacing change smoothly and never jump. Every value changes the same way, whatever caused the refresh. Another provider, the other percentage or a phrase that changes is replaced at once, since nothing moved. The moving digits stay out of the accessibility tree, which gets the final value, and reduced motion shows the value at once.
 
 ### Fixed
 

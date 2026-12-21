@@ -28,7 +28,8 @@ function loadClient(storage = new Map(), options = {}) {
   };
   const context = {
     __DSH_SUB_QUOTA_TEST__: {},
-    window: { __ModuleLoader__: { load(definition) { registration = definition; } }, localStorage },
+    window: { __ModuleLoader__: { load(definition) { registration = definition; } }, localStorage, ...options.window },
+    ...options.globals,
     require: (name) => (name === 'react' ? ReactStub : { createPortal: () => undefined }),
   };
   vm.createContext(context);
@@ -331,6 +332,166 @@ describe('window row', () => {
     assert.equal(meter(section({ name: 'Z.AI', snapshot })).props['aria-valuetext'], 'unit.used {"percent":40} · hover.runsOut {"time":"1 hour 30 minutes"}');
     // Evaluated at the clock instead, 2h in, the same numbers would read as exactly on pace.
     assert.equal(meter(section({ name: 'Z.AI', snapshot: { items: snapshot.items } })).props['aria-valuetext'], 'unit.used {"percent":40} · hover.left {"percent":"0%"}', 'without a fetch time the clock is all there is');
+  });
+});
+
+describe('figures rolling digit by digit', () => {
+  const hour = 3_600_000;
+  const now = 1_700_000_000_000;
+  const t = (key, params) => `${key}${params ? ` ${JSON.stringify(params)}` : ''}`;
+  const find = (node, predicate) => {
+    if (!node || typeof node !== 'object') return undefined;
+    if (predicate(node)) return node;
+    for (const child of node.children ?? []) {
+      const hit = find(child, predicate);
+      if (hit) return hit;
+    }
+    return undefined;
+  };
+  const plain = (plan) => JSON.parse(JSON.stringify(plan ?? null));
+  const cells = (plan) => plain(plan.cells.map((cell) => [cell.prev ?? null, cell.curr ?? null, cell.roll]));
+  // What a RollingText renders: the text on screen, plus how each column moves.
+  // What is on screen in the first frame of a roll: the old digit (the strip starts on it), the new one otherwise.
+  const shown = (out) => (typeof out === 'string' ? out : [...out].map((column) => {
+    const strip = column.children[0];
+    const stack = [...strip.children].map((cell) => cell.children[0]);
+    return (/dsq-rollDown/.test(strip.props.className) ? stack.at(-1) : stack[0]) ?? '';
+  }).join(''));
+  const landed = (out) => (typeof out === 'string' ? out : [...out].map((column) => {
+    const strip = column.children[0];
+    const stack = [...strip.children].map((cell) => cell.children[0]);
+    if (/dsq-rollLeave/.test(column.props.className)) return '';
+    return (/dsq-rollUp/.test(strip.props.className) ? stack.at(-1) : stack[0]) ?? '';
+  }).join(''));
+  const columns = (out) => (typeof out === 'string' ? out : [...out].map((column) => {
+    const strip = column.children[0];
+    return column.props.className.replace('dsq-roll', '').trim() + '|' + strip.props.className.replace('dsq-rollStrip', '').trim() + '|' + [...strip.children].map((cell) => cell.children[0]).join('/');
+  }));
+
+  it('rolls only the digits that change, aligned from the right of the integer part', () => {
+    const { helpers } = loadClient();
+    const reset = helpers.rollPlan('95%', '2%');
+    assert.equal(reset.up, false, 'the number falls');
+    assert.deepEqual(cells(reset), [['9', null, true], ['5', '2', true], ['%', '%', false]], 'the tens digit leaves, the units digit rolls, the sign stays');
+    assert.deepEqual(plain(reset.cells.map((cell) => cell.prevAt)), [0, 1, 2], 'each column knows where its old character stood');
+    const few = helpers.rollPlan('42%', '43%');
+    assert.equal(few.up, true);
+    assert.deepEqual(cells(few), [['4', '4', false], ['2', '3', true], ['%', '%', false]], 'only the last digit moves');
+    const grow = helpers.rollPlan('9%', '12%');
+    assert.equal(grow.up, true, 'the number grows');
+    assert.deepEqual(cells(grow), [[null, '1', true], ['9', '2', true], ['%', '%', false]], 'a new tens digit arrives');
+    assert.deepEqual(plain(grow.cells.map((cell) => cell.prevAt ?? null)), [null, 0, 1]);
+    const decimal = helpers.rollPlan('96.4%', '100%');
+    assert.deepEqual(cells(decimal), [[null, '1', true], ['9', '0', true], ['6', '0', true], ['.', null, true], ['4', null, true], ['%', '%', false]], 'a hundreds digit arrives, fractions align from the decimal point, which leaves with its digit');
+    assert.deepEqual(plain(decimal.cells.map((cell) => cell.prevAt ?? null)), [null, 0, 1, 2, 3, 4]);
+    const tenth = helpers.rollPlan('96.4%', '96.5%');
+    assert.deepEqual(cells(tenth), [['9', '9', false], ['6', '6', false], ['.', '.', false], ['4', '5', true], ['%', '%', false]]);
+  });
+
+  it('replaces text outright when the words around the number differ or nothing is known', () => {
+    const { helpers } = loadClient();
+    assert.equal(helpers.rollPlan('已用 95%', '已用 2%').up, false, 'the same words let the number roll');
+    assert.equal(helpers.rollPlan('95% used', '5% remaining'), undefined, 'another phrase is a replacement, not a roll');
+    assert.equal(helpers.rollPlan('95% · 2h', '95%'), undefined);
+    assert.equal(helpers.rollPlan('95%', 'n/a'), undefined);
+    assert.equal(helpers.rollPlan(undefined, '95%'), undefined, 'the first value has nothing to roll from');
+    assert.equal(helpers.rollPlan('95%', '95%'), undefined, 'no change, no roll');
+    assert.equal(helpers.rollPlan('a1', 'b1'), undefined, 'words before the number count too');
+  });
+
+  // A React whose state persists across renders of one component, so a
+  // change derived during render can be seen in the output that follows.
+  function rerendering(react) {
+    const store = [];
+    let index = 0;
+    let dirty = false;
+    return {
+      createElement: (type, props, ...children) => {
+        if (typeof type !== 'function') return { type, props: props ?? {}, key: props?.key, children: children.flat(Infinity).filter((child) => child !== null && child !== undefined && child !== false) };
+        for (let attempt = 0; attempt < 6; attempt += 1) {
+          index = 0;
+          dirty = false;
+          const output = type(props ?? {});
+          if (!dirty) return output;
+        }
+        throw new Error('render did not settle');
+      },
+      useState: (initial) => {
+        const i = index++;
+        if (!(i in store)) store[i] = typeof initial === 'function' ? initial() : initial;
+        return [store[i], (next) => { store[i] = typeof next === 'function' ? next(store[i]) : next; dirty = true; }];
+      },
+    };
+  }
+
+  it('shows every character as a column of its own, still or rolling, and settles without changing the geometry', () => {
+    const react = { ...virtualReact(), ...rerendering() };
+    const { helpers } = loadClient(new Map(), { react });
+    const settled = [];
+    const props = (text, identity = 'a') => ({ text, identity, onSettled: () => settled.push(text) });
+    // Through createElement, as React would, so each call is a fresh render with its own hook order.
+    const render = (p) => react.createElement(helpers.RollingText, p);
+    const still = render(props('95%'));
+    assert.equal(shown(still), '95%', 'the first value shows as it is');
+    assert.equal(JSON.stringify(columns(still)), JSON.stringify(['||9', '||5', '||%']), 'one column per character, nothing moving');
+    assert.equal(JSON.stringify(still.map((column) => column.key)), JSON.stringify([0, 1, 2]));
+
+    const rolling = render(props('2%'));
+    assert.equal(shown(rolling), '95%', 'the old digit is still what the first frame shows');
+    assert.equal(landed(rolling), '2%', 'and the roll ends on the new one');
+    assert.equal(JSON.stringify(columns(rolling)), JSON.stringify(['dsq-rollLeave||9', '|dsq-rollDown|2/5', '||%']), 'the tens digit leaves, the units digit rolls down, the sign stays');
+    assert.equal(JSON.stringify(rolling.map((column) => column.key)), JSON.stringify([0, 1, 2]), 'every column keeps its node');
+    assert.equal(settled.length, 0);
+    // The first strip to finish ends the roll for the whole figure.
+    rolling[1].children[0].props.onAnimationEnd();
+    assert.deepEqual(settled, ['2%']);
+    rolling[0].props.onAnimationEnd();
+    assert.deepEqual(settled, ['2%'], 'once only');
+    const settledNow = render(props('2%'));
+    assert.equal(shown(settledNow), '2%');
+    assert.equal(JSON.stringify(columns(settledNow)), JSON.stringify(['||2', '||%']), 'settled: the same columns, each with one cell');
+    assert.equal(JSON.stringify(settledNow.map((column) => column.key)), JSON.stringify([0, 1]), 'and the same keys');
+
+    const up = render(props('30%'));
+    assert.equal(JSON.stringify(columns(up)), JSON.stringify(['dsq-rollArrive||3', '|dsq-rollUp|2/0', '||%']), 'a tens digit arrives in a new column, the units roll up, the sign stays');
+    assert.equal(JSON.stringify(up.map((column) => column.key)), JSON.stringify(['new0', 0, 1]), "the old units column is the one that rolls; the tens column is new");
+    up[1].children[0].props.onAnimationEnd();
+    assert.deepEqual(settled, ['2%', '30%']);
+    // A hundreds digit arrives before two columns that stay or roll in place.
+    const hundred = render(props('100%'));
+    assert.equal(JSON.stringify(columns(hundred)), JSON.stringify(['dsq-rollArrive||1', '|dsq-rollUp|3/0', '||0', '||%']));
+    assert.equal(JSON.stringify(hundred.map((column) => column.key)), JSON.stringify(['new0', 0, 1, 2]));
+  });
+
+  it('replaces the text at once for another identity or under reduced motion', () => {
+    const still = { ...virtualReact(), ...rerendering() };
+    const { helpers } = loadClient(new Map(), { react: still, window: { matchMedia: () => ({ matches: false }) } });
+    assert.equal(shown(still.createElement(helpers.RollingText, { text: '95%', identity: 'zai|used' })), '95%');
+    assert.equal(shown(still.createElement(helpers.RollingText, { text: '40%', identity: 'kimi|used' })), '40%', "another provider's figure is not a roll");
+    assert.equal(JSON.stringify(columns(still.createElement(helpers.RollingText, { text: '40%', identity: 'kimi|used' }))), JSON.stringify(['||4', '||0', '||%']));
+    assert.equal(shown(still.createElement(helpers.RollingText, { text: '60%', identity: 'kimi|remaining' })), '60%', 'nor is the other percentage');
+    const reducedReact = { ...virtualReact(), ...rerendering() };
+    const { helpers: reduced } = loadClient(new Map(), { react: reducedReact, window: { matchMedia: () => ({ matches: true }) } });
+    assert.equal(shown(reducedReact.createElement(reduced.RollingText, { text: '95%', identity: 'a' })), '95%');
+    assert.equal(shown(reducedReact.createElement(reduced.RollingText, { text: '2%', identity: 'a' })), '2%', 'prefers-reduced-motion shows the new value at once');
+    assert.equal(JSON.stringify(columns(reducedReact.createElement(reduced.RollingText, { text: '2%', identity: 'a' }))), JSON.stringify(['||2', '||%']), 'nothing left rolling');
+  });
+
+  it('keeps the moving digits out of the reading for assistive technology, which gets the landed value', () => {
+    const { helpers } = loadClient(new Map(), { react: virtualReact() });
+    const text = helpers.PercentText({ value: 95, identity: 'zai|used' });
+    assert.equal(text.type, 'span');
+    assert.equal(text.props['aria-hidden'], true);
+    assert.equal(shown(text.children), '95%');
+
+    const render = (item) => helpers.WindowRow({ window: item, metric: 'used', now, measuredAt: now, locale: 'en', t });
+    const tree = render({ type: 'window', resource: 'tokens', label: '5h', usedPercent: 96.4, resetAt: now + 2 * hour, durationMs: 5 * hour });
+    const meter = find(tree, (node) => node.props?.role === 'meter');
+    assert.equal(meter.props['aria-valuenow'], 96.4);
+    // 96.4% three hours in: the last 3.6% lasts under seven minutes of the two hours left.
+    assert.equal(meter.props['aria-valuetext'], 'unit.used {"percent":96.4} · hover.runsOut {"time":"6 minutes"}');
+    const figures = find(tree, (node) => node.props?.className === 'dsq-windowUsed');
+    assert.equal(shown(figures.children), 'panel.percentUsed {"percent":96.4}', "the row shows the provider's own figure");
   });
 });
 
