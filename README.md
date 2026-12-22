@@ -4,7 +4,7 @@ English | [简体中文](README.zh-CN.md)
 
 Shows the coding-plan usage and prepaid balances of the providers you have already set up in DSH below the message input in DSH Desktop — no extra keys needed. Supports 9 providers: OpenCode Go, Z.AI / GLM, Kimi, DeepSeek, Moonshot, MiniMax, Anthropic, OpenAI Codex and OpenRouter.
 
-Requires **DSH Desktop 0.3.0-rc.4** (the only version verified so far). Current version **0.1.2** — see the [changelog](CHANGELOG.md).
+Requires **DSH Desktop 0.3.0-rc.4** (the only version verified so far). Current version **0.1.3** — see the [changelog](CHANGELOG.md).
 
 ## Install
 

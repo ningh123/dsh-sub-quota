@@ -4,7 +4,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 This project follows [Semantic Versioning 2.0.0](https://semver.org/).
 
-## Unreleased
+## 0.1.3 - 2026-12-22
 
 ### Added
 
