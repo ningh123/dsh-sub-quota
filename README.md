@@ -32,8 +32,8 @@ Open any conversation and the reading appears below the message box. There is no
 | Provider | What it shows |
 | --- | --- |
 | OpenCode Go | `5h` and `7d` windows (`30d` when returned) |
-| Z.AI / GLM | `5h` and `7d` windows, MCP quota and tool-call counts, plan level |
-| Kimi | `5h`, `7d` and `30d` windows, membership tier, booster balance |
+| Z.AI / GLM | `5h` and `7d` windows (`TOKENS_LIMIT` on legacy plans, `CREDIT_LIMIT` on V3 plans), MCP quota and tool-call counts, plan level |
+| Kimi | the rolling `5h` window, plus the `30d` monthly pool on plans that report one (Kimi no longer has a weekly limit), membership tier, booster balance |
 | DeepSeek | Account sign-in: account balance. API key: prepaid balance and granted amount. Shown separately, never merged |
 | Moonshot | Prepaid balance and vouchers |
 | MiniMax | `5h` and `7d` windows, subscription |

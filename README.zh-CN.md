@@ -32,8 +32,8 @@
 | 提供商 | 显示内容 |
 | --- | --- |
 | OpenCode Go | `5h`、`7d` 窗口（接口返回时含 `30d`） |
-| Z.AI / GLM | `5h`、`7d` 窗口，MCP 配额与工具调用次数，套餐等级 |
-| Kimi | `5h`、`7d`、`30d` 窗口，会员等级，booster 余额 |
+| Z.AI / GLM | `5h`、`7d` 窗口（旧套餐为 `TOKENS_LIMIT`，V3 套餐为 `CREDIT_LIMIT`），MCP 配额与工具调用次数，套餐等级 |
+| Kimi | 滚动 `5h` 窗口，有月度池的套餐另含 `30d` 窗口（Kimi 已取消周限额），会员等级，booster 余额 |
 | DeepSeek | 官方账号登录：账户余额；API Key：预付余额与赠送（两者分别显示，不合并） |
 | Moonshot | 预付余额与代金券 |
 | MiniMax | `5h`、`7d` 窗口，订阅信息 |

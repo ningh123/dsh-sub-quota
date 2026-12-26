@@ -90,7 +90,7 @@ describe('OpenCode Go', () => {
 });
 
 describe('Z.AI / GLM', () => {
-  it('orders token windows by duration and keeps MCP tool usage separate', async () => {
+  it('orders legacy TOKENS_LIMIT windows by duration and keeps MCP tool usage separate', async () => {
     const fetchImpl = stubFetch(() => jsonResponse({
       data: {
         level: 'max',
@@ -109,6 +109,30 @@ describe('Z.AI / GLM', () => {
       ['window', 'mcp', 'mcp', 92],
     ]);
     assert.deepEqual(snapshot.items[2].tools, [{ modelCode: 'search-prime', usage: 22 }]);
+  });
+
+  it('maps the CREDIT_LIMIT windows reported by V3 plans', async () => {
+    const fetchImpl = stubFetch(() => jsonResponse({
+      data: {
+        level: 'pro',
+        limits: [
+          { type: 'CREDIT_LIMIT', unit: 6, number: 1, percentage: 30, nextResetTime: 1_700_800_000_000 },
+          { type: 'CREDIT_LIMIT', unit: 3, number: 5, percentage: 12, nextResetTime: 1_700_020_000_000 },
+        ],
+      },
+    }));
+    const snapshot = await fetchZaiQuota('key', { fetchImpl, now: () => 500 });
+    assert.equal(snapshot.planLevel, 'pro');
+    assert.deepEqual(snapshot.items, [
+      {
+        type: 'window', resource: 'tokens', label: '5h', usedPercent: 12,
+        resetAt: 1_700_020_000_000, durationMs: 5 * 3_600_000, tools: undefined,
+      },
+      {
+        type: 'window', resource: 'tokens', label: '7d', usedPercent: 30,
+        resetAt: 1_700_800_000_000, durationMs: 7 * 24 * 3_600_000, tools: undefined,
+      },
+    ]);
   });
 });
 
@@ -213,15 +237,19 @@ describe('OAuth subscription providers', () => {
 });
 
 describe('Kimi Coding', () => {
-  it('merges count pools, ratio pools, membership tier, and booster wallet', async () => {
+  it('keeps 5h, the monthly pool, the tier and booster while ignoring retired weekly fields', async () => {
     const fetchImpl = stubFetch((url) => {
       if (url.endsWith('/me')) return jsonResponse({ user_level_name: 'Allegretto' });
       return jsonResponse({
+        // Legacy weekly request count: no longer a quota or a tier source.
+        usage: { limit: '1024', used: '409', resetTime: '2026-12-24T00:00:00Z' },
         limits: [
           { window: { duration: 5, timeUnit: 'TIME_UNIT_HOUR' }, detail: { limit: '100', used: '30', resetTime: '2026-12-18T08:00:00Z' } },
         ],
         usages: {
-          limit_7d: { used_ratio: 0.12, reset_time: '2026-12-24T00:00:00Z' },
+          // Kimi still returns the retired weekly pool, now reading zero; the 5h ratio repeats the richer counts.
+          limit_5h: { used_ratio: 0.99, reset_time: '2026-12-18T08:00:00Z' },
+          limit_7d: { used_ratio: 0, reset_time: '2026-12-24T00:00:00Z' },
           limit_month_total: { used_ratio: 0.05, reset_time: '2027-01-01T00:00:00Z' },
         },
         booster_wallet: {
@@ -234,24 +262,74 @@ describe('Kimi Coding', () => {
     assert.equal(snapshot.planLevel, 'Allegretto');
     assert.deepEqual(snapshot.items.map((item) => item.type === 'window' ? [item.label, item.usedPercent] : item), [
       ['5h', 30],
-      ['7d', 12],
       ['30d', 5],
       { type: 'balance', symbol: '¥', total: 5, granted: 0, toppedUp: 20, label: 'booster' },
+    ]);
+    assert.equal(snapshot.items[0].resetAt, Date.parse('2026-12-18T08:00:00Z'));
+    assert.equal(snapshot.items[1].resetAt, Date.parse('2027-01-01T00:00:00Z'));
+  });
+
+  it('ignores the retired weekly ratio pool whatever ratio it reports', async () => {
+    const fetchImpl = stubFetch((url) => {
+      if (url.endsWith('/me')) return jsonResponse({});
+      return jsonResponse({
+        usages: {
+          limit_5h: { used_ratio: 0.12, reset_time: '2026-12-18T08:00:00Z' },
+          // A stale non-zero weekly ratio must not resurface as a 7d window either.
+          limit_7d: { used_ratio: 0.98, reset_time: '2026-12-24T00:00:00Z' },
+          limit_month_total: { used_ratio: 0.4, reset_time: '2027-01-01T00:00:00Z' },
+        },
+      });
+    });
+    const snapshot = await fetchKimiQuota('k', { fetchImpl, now: () => 42 });
+    assert.deepEqual(snapshot.items, [
+      {
+        type: 'window', resource: 'tokens', label: '5h', usedPercent: 12,
+        resetAt: Date.parse('2026-12-18T08:00:00Z'), durationMs: 5 * 3_600_000,
+      },
+      {
+        type: 'window', resource: 'tokens', label: '30d', usedPercent: 40,
+        resetAt: Date.parse('2027-01-01T00:00:00Z'), durationMs: 30 * 24 * 3_600_000,
+      },
     ]);
   });
 
   it('uses a custom Kimi base URL only for Kimi usage paths', async () => {
     const fetchImpl = stubFetch((url) => {
       if (url.endsWith('/me')) return jsonResponse({});
-      return jsonResponse({ usage: { limit: '1024', used: '409' }, usages: {} });
+      return jsonResponse({
+        usage: { limit: '1024', used: '409' },
+        limits: [{ window: { duration: 300, timeUnit: 'TIME_UNIT_MINUTE' }, detail: { limit: '100', used: '25' } }],
+      });
     });
     const snapshot = await fetchKimiQuota('k', { fetchImpl, baseUrl: 'https://api.kimi.ai/coding/v1/' });
     assert.deepEqual(fetchImpl.calls.map((call) => call.url).sort(), [
       'https://api.kimi.ai/coding/v1/me',
       'https://api.kimi.ai/coding/v1/usages',
     ]);
-    assert.equal(snapshot.planLevel, 'andante');
-    assert.equal(snapshot.items[0].usedPercent, 40);
+    assert.equal(snapshot.planLevel, undefined, 'the retired weekly count no longer stands in for /me');
+    assert.deepEqual(snapshot.items.map((item) => [item.label, item.usedPercent, item.durationMs]), [['5h', 25, 18_000_000]]);
+  });
+
+  it('leaves the tier unset when /me fails or is unnamed while keeping the usage windows', async () => {
+    const usages = { limits: [{ window: { duration: 300 }, detail: { limit: '100', used: '10' } }] };
+    for (const me of [jsonResponse({}, 500), jsonResponse({ user_level_name: '' })]) {
+      const fetchImpl = stubFetch((url) => (url.endsWith('/me') ? me : jsonResponse(usages)));
+      const snapshot = await fetchKimiQuota('k', { fetchImpl, now: () => 1 });
+      assert.equal(snapshot.planLevel, undefined);
+      assert.deepEqual(snapshot.items.map((item) => [item.label, item.usedPercent]), [['5h', 10]]);
+    }
+  });
+
+  it('reports no usage windows when only retired weekly fields are present', async () => {
+    const fetchImpl = stubFetch((url) => {
+      if (url.endsWith('/me')) return jsonResponse({});
+      return jsonResponse({
+        usage: { limit: '1024', used: '409' },
+        usages: { limit_7d: { used_ratio: 0, reset_time: '2026-12-24T00:00:00Z' } },
+      });
+    });
+    await assert.rejects(() => fetchKimiQuota('k', { fetchImpl, now: () => 1 }), /no usage windows/);
   });
 });
 

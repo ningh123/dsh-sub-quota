@@ -4,6 +4,13 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 This project follows [Semantic Versioning 2.0.0](https://semver.org/).
 
+## Unreleased
+
+### Fixed
+
+- **GLM V3 plans show their quota**: V3 plans report their 5-hour and 7-day windows as `CREDIT_LIMIT` entries, while the Z.AI / GLM adapter only read legacy `TOKENS_LIMIT` entries, so V3 users saw no usage windows. Both types now map to token windows using the same `unit`, `percentage` and `nextResetTime` fields; `TIME_LIMIT` entries remain the separate MCP quota with its tool-call breakdown.
+- **Kimi no longer shows its retired weekly limit**: Kimi removed the weekly quota from its coding plans (newer plans never had one), but the usage response still carries the `limit_7d` ratio pool reading zero, and the old top-level `usage` count was also mapped as a `7d` window, leaving a permanent `7d 0%` in the panel and reading. Both weekly fields are now ignored whatever they report. The rolling `5h` window, the `30d` monthly pool on plans that report one, and the booster wallet remain. The membership tier now comes from `/me` alone: when that call fails the tier is simply omitted instead of being inferred from the retired weekly request count.
+
 ## 0.1.3 - 2026-12-22
 
 ### Added
