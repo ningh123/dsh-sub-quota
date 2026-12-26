@@ -4,7 +4,7 @@
 
 在 DSH Desktop 的输入框下方显示你已配置提供商的编程套餐用量与预付余额，无需另填密钥。支持 9 类提供商：OpenCode Go、Z.AI / GLM、Kimi、DeepSeek、Moonshot、MiniMax、Anthropic、OpenAI Codex 和 OpenRouter。
 
-需要 **DSH Desktop 0.3.0-rc.4**（目前唯一验证过的版本）。当前版本 **0.1.3**，见[更新日志](CHANGELOG.zh-CN.md)。
+需要 **DSH Desktop 0.3.0-rc.4**（目前唯一验证过的版本）。当前版本 **0.1.4**，见[更新日志](CHANGELOG.zh-CN.md)。
 
 ## 安装
 

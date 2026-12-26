@@ -4,7 +4,7 @@
 
 本项目的版本号遵循 [语义化版本 2.0.0](https://semver.org/lang/zh-CN/)。
 
-## Unreleased
+## 0.1.4 - 2026-12-26
 
 ### 修复
 
