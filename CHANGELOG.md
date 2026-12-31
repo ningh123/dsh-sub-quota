@@ -4,6 +4,13 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 This project follows [Semantic Versioning 2.0.0](https://semver.org/).
 
+## 0.1.5 - 2027-01-01
+
+### Fixed
+
+- **Accept DSH versions below 1.0**: the declared requirement is widened from `^0.3.0-rc.4` to `>=0.3.0-rc.4 <1.0.0`, so upgrading to DSH `0.4.0-rc.2` no longer skips the whole bundle on its version declaration.
+- **Read the DSH version at runtime**: DeepSeek official account balance requests no longer send a hardcoded `0.3.0-rc.4` client version. They use the running version supplied by the launcher and fall back to the installation manifest on older launchers without that field. When neither can be read, only the account balance provider shows a localized error instead of inventing a version.
+
 ## 0.1.4 - 2026-12-26
 
 ### Fixed
