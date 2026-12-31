@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, it } from 'node:test';
 
 import {
   QuotaManager,
   accountBalanceSnapshot,
+  readDshRuntimeVersion,
   readPiAiProviders,
   readPiAiRoutes,
   resolveRouteCredential,
@@ -118,6 +122,22 @@ describe('host discovery helpers', () => {
       { type: 'balance', symbol: '¥', total: 19.67, granted: 1 },
       { type: 'balance', symbol: '$', total: 2.5, granted: 2.5 },
     ]);
+  });
+
+  it('reads the DSH version from the launcher and falls back to the install manifest', () => {
+    assert.equal(readDshRuntimeVersion({ runtimeVersion: '0.4.0-rc.2' }), '0.4.0-rc.2');
+    assert.equal(readDshRuntimeVersion(undefined), undefined);
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-sub-quota-'));
+    try {
+      const anchor = join(dir, 'package.json');
+      writeFileSync(anchor, JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.3.0-rc.4' }));
+      assert.equal(readDshRuntimeVersion({ installAnchor: anchor }), '0.3.0-rc.4');
+      writeFileSync(anchor, '{}');
+      assert.equal(readDshRuntimeVersion({ installAnchor: anchor }), undefined);
+      assert.equal(readDshRuntimeVersion({ installAnchor: join(dir, 'missing.json') }), undefined);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -277,12 +297,13 @@ describe('QuotaManager collection and gates', () => {
     const account = {
       async getState() { return { status: 'credential-stored' }; },
       async getBalance(client) {
-        assert.equal(client.version, '0.3.0-rc.4');
+        assert.equal(client.version, '0.4.0-rc.2');
         assert.equal(typeof client.timezoneOffsetSeconds, 'number');
         return { status: 'ready', value: [{ currency: 'CNY', balance: '8.00' }], bonusWallets: [{ currency: 'CNY', balance: '2.00' }] };
       },
     };
-    const manager = new QuotaManager({ get: (name) => (name === 'deepseekAccount' ? account : undefined) }, { ttlMs: 1_000, minIntervalMs: 100 });
+    const services = { deepseekAccount: account, profileContext: { runtimeVersion: '0.4.0-rc.2' } };
+    const manager = new QuotaManager({ get: (name) => services[name] }, { ttlMs: 1_000, minIntervalMs: 100 });
     await manager.poll();
     await waitFor(() => manager.publicState().refreshing === false);
     const state = manager.publicState();
@@ -291,6 +312,25 @@ describe('QuotaManager collection and gates', () => {
     assert.equal(state.providers[0].providerId, 'deepseek-account');
     assert.equal(state.providers[0].planLabel, 'account balance');
     assert.deepEqual(state.providers[0].snapshot.items, [{ type: 'balance', symbol: '¥', total: 10, granted: 2 }]);
+    manager.dispose();
+  });
+
+  it('does not query account balances without a readable DSH version', async () => {
+    let called = false;
+    const account = {
+      async getState() { return { status: 'credential-stored' }; },
+      async getBalance() {
+        called = true;
+        return { status: 'ready', value: [{ currency: 'CNY', balance: '8.00' }], bonusWallets: [] };
+      },
+    };
+    const manager = new QuotaManager({ get: (name) => (name === 'deepseekAccount' ? account : undefined) }, { ttlMs: 1_000, minIntervalMs: 100 });
+    await manager.poll();
+    await waitFor(() => manager.publicState().refreshing === false);
+    const state = manager.publicState();
+    assert.equal(called, false);
+    assert.equal(state.providers[0].status, 'error');
+    assert.equal(state.providers[0].error, 'DSH runtime version is unavailable');
     manager.dispose();
   });
 

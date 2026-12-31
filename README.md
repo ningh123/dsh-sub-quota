@@ -4,7 +4,7 @@ English | [简体中文](README.zh-CN.md)
 
 Shows the coding-plan usage and prepaid balances of the providers you have already set up in DSH below the message input in DSH Desktop — no extra keys needed. Supports 9 providers: OpenCode Go, Z.AI / GLM, Kimi, DeepSeek, Moonshot, MiniMax, Anthropic, OpenAI Codex and OpenRouter.
 
-Requires **DSH Desktop 0.3.0-rc.4** (the only version verified so far). Current version **0.1.4** — see the [changelog](CHANGELOG.md).
+Requires **DSH Desktop** `>=0.3.0-rc.4 <1.0.0` (verified on 0.3.0-rc.4 and 0.4.0-rc.2). Current version **0.1.4** — see the [changelog](CHANGELOG.md).
 
 ## Install
 
@@ -52,7 +52,7 @@ Custom routes are recognized by route ID or official domain; quota on third-part
 
 ## Known limitations
 
-- Verified only on DSH Desktop 0.3.0-rc.4; after upgrading DSH, the plugin may need an update if the reading stops appearing.
+- Verified on DSH Desktop 0.3.0-rc.4 and 0.4.0-rc.2. Later 0.x releases are allowed by the declared range, but may still need a plugin update if DSH changes the interfaces it uses.
 - Anthropic and OpenAI Codex support account sign-in only, not API keys; sign in again in DSH when the login expires.
 - Provider billing APIs may change or rate-limit; the numbers are for reference only — the official bill prevails.
 - When every Moonshot or OpenRouter balance is 0, the panel says the provider returned no usage data instead of `0.00`.

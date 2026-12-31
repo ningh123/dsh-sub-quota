@@ -4,7 +4,7 @@
 
 在 DSH Desktop 的输入框下方显示你已配置提供商的编程套餐用量与预付余额，无需另填密钥。支持 9 类提供商：OpenCode Go、Z.AI / GLM、Kimi、DeepSeek、Moonshot、MiniMax、Anthropic、OpenAI Codex 和 OpenRouter。
 
-需要 **DSH Desktop 0.3.0-rc.4**（目前唯一验证过的版本）。当前版本 **0.1.4**，见[更新日志](CHANGELOG.zh-CN.md)。
+需要 **DSH Desktop** `>=0.3.0-rc.4 <1.0.0`（已在 0.3.0-rc.4 和 0.4.0-rc.2 上验证）。当前版本 **0.1.4**，见[更新日志](CHANGELOG.zh-CN.md)。
 
 ## 安装
 
@@ -52,7 +52,7 @@
 
 ## 已知限制
 
-- 只在 DSH Desktop 0.3.0-rc.4 上验证过；升级 DSH 后如果读数不再出现，可能需要更新插件。
+- 已在 DSH Desktop 0.3.0-rc.4 和 0.4.0-rc.2 上验证。声明的范围允许后续 0.x 版本加载，但如果 DSH 改动了插件使用的接口，仍可能需要更新插件。
 - Anthropic 和 OpenAI Codex 只支持账号登录，不支持 API Key；登录过期时请在 DSH 中重新登录。
 - 各提供商的计费接口可能变动或限流，读数仅供参考，以官网账单为准。
 - Moonshot 或 OpenRouter 的余额全部为 0 时，会显示“提供商没有返回用量数据”而不是 `0.00`。

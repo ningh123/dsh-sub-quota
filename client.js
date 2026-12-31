@@ -74,6 +74,7 @@ window.__ModuleLoader__.load({
       'providerError.invalidJson': 'The provider returned an unreadable response.',
       'providerError.noData': 'The provider returned no usage data.',
       'providerError.invalidBaseUrl': 'The Kimi base URL is invalid.',
+      'providerError.runtimeVersion': 'Couldn’t read the running DSH version.',
       'state.staleSuffix': ' (stale)',
       'state.activeSuffix': ' (active)',
       'plan.coding': 'Coding plan',
@@ -130,6 +131,7 @@ window.__ModuleLoader__.load({
       'providerError.invalidJson': '提供商返回了无法解析的响应。',
       'providerError.noData': '提供商没有返回用量数据。',
       'providerError.invalidBaseUrl': 'Kimi 的 base URL 无效。',
+      'providerError.runtimeVersion': '无法读取当前 DSH 的版本。',
       'state.staleSuffix': '（已过期）',
       'state.activeSuffix': '（当前使用）',
       'plan.coding': '编程套餐',
@@ -650,6 +652,7 @@ window.__ModuleLoader__.load({
       if (message === 'DeepSeek account balance request failed') return t('providerError.balanceFailed');
       if (message === 'invalid JSON response from quota endpoint') return t('providerError.invalidJson');
       if (message === 'Kimi quota fetch failed: invalid baseUrl') return t('providerError.invalidBaseUrl');
+      if (message === 'DSH runtime version is unavailable') return t('providerError.runtimeVersion');
       if (/had no (usage windows|balance|balance_infos|credit data|wallets)|returned no (wallets|usage data)/.test(message)) return t('providerError.noData');
       return message;
     }
